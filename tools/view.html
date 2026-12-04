@@ -1,7 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>view</title>
 <style>body{margin:0;background:#222}canvas{display:block}</style>
 <canvas id="c"></canvas>
-<script src="../js/core.js"></script><script src="../js/levels.js"></script><script src="../js/render.js"></script>
+<script src="../js/sky.js"></script><script src="../js/core.js"></script><script src="../js/levels.js"></script><script src="../js/render.js"></script>
 <script>
 const q = new URLSearchParams(location.search), id = q.get('s') || 'push', n = +(q.get('n') || 4), fx = +(q.get('x') || 300);
 const W = new YC.World(YC.build(id)); W.n = n;

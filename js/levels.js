@@ -411,7 +411,120 @@ S.light = (R, M) => {
   return L.done({ id: 'light', name: '빛을 따라', sub: '거울로 빛 꺾기', sci: '빛의 반사', dark: !!M.x });   // 하드: 불 꺼진 방 (빛줄기와 켜진 감지기만 밝다)
 };
 
-YC.order = ['push', 'ice', 'saw', 'spring', 'raft', 'circuit', 'fire', 'balloon', 'freeze', 'light'];
+/* ═══════════════════ 하늘 편 ═══════════════════
+   하늘은 숫자 셋(시각·날짜·음력)으로 돈다 (sky.js). 쳇바퀴 위에서 걸으면 그 숫자가 바뀌고, 별자리는 밤에만 딛고 설 수 있는 발판이 되어 하늘에 실려 간다.
+   아무도 쳇바퀴에 서 있지 않으면 하늘은 처음 시각으로 되감긴다 → 누가 남아 버티고, 건너간 사람이 저쪽 쳇바퀴로 받아 준다.
+   남쪽 하늘 방: 가운데 칸 c를 중심으로 반지름 8칸 반(272)짜리 하늘 띠. 왼쪽 끝이 동쪽 지평선, 꼭대기가 남쪽, 오른쪽 끝이 서쪽 지평선.
+     둑은 c-9칸까지, 그 사이는 바다, 건너편 둑은 c+8칸부터 (별은 둑 끝에서 뜨고 둑 끝으로 진다). 쳇바퀴는 띠 바깥(c-13, c+10)에 있다.
+   쳇바퀴는 두 칸 높이 기둥 위에 있다: 밑에서 뛰면 올라서고, 그 위에서 걸으면 제자리걸음으로 하늘이 돈다(오른쪽 = 시간이 흐르는 쪽). 내려올 때는 뛴다. */
+const SKY = YC.SKY, AR = 272;
+const hrv = (home, lo, hi, o) => Object.assign({ home: home, lo: lo, hi: hi, rate: 1.2, back: 1.6 }, o);
+function archSky(L, c, o) { return L.add(Object.assign({ type: 'sky', mode: 'arch', cx: X(c), gy: X(GY), rx: AR, ry: AR }, o)); }
+/* 별자리 하나에 발판 셋 (가운데와 앞뒤 10°: 앞의 것이 40분 먼저 뜨고, 뒤의 것이 40분 늦게 뜬다) */
+function conStars(L, k, ids) { for (const id of ids) for (const d of [-10, 0, 10]) L.add({ type: 'star', sky: k, con: id, lon: SKY.lonOf(id) + d, beta: 0, w: 56, h: 12 }); }
+function wheel(L, k, x, base, o) { return L.add(Object.assign({ type: 'wheel', x: x, y: base - 64, w: 96, h: 14, base: base, sky: k, v: 'hr' }, o)); }
+function sea(L, c0, c1) { L.fill(c0, GY, c1, 15, ' '); L.add({ type: 'water', x: X(c0), y: X(GY) + 7, w: X(c1 - c0 + 1), h: 89 }); }
+const zAt = (id, k) => SKY.ZOD[(SKY.ZOD.indexOf(id) + k + 12) % 12];
+
+/* 11. 해야 져라 — 지구의 자전: 낮과 밤. 별은 낮에도 그 자리에 있지만 밤에만 보인다 (밤에만 딛고 설 수 있다) */
+S.dusk = (R, M) => {
+  const L = new LB(79, 17), c1 = 19, c2 = 52;
+  L.fill(0, GY, 78, 16);
+  L.spawn = { x: X(1), y: X(GY) };
+  const day = R.pick([35, 126, 218, 310], 126);                 // 계절은 판마다 다르다 (밤하늘의 별자리가 달라진다)
+  // A. 한낮이다. 쳇바퀴를 돌려 밤이 되면 별자리가 다리가 된다. 쳇바퀴에서 내려오면 하늘이 한낮으로 되감겨 다리가 사라진다
+  //    → 한 명이 쳇바퀴에 남아 버티고, 건너간 사람이 저쪽 쳇바퀴에 올라서 받아 주어야 남은 사람도 건넌다
+  const hA = R.pick([10, 12, 14], 12);
+  const kA = archSky(L, c1, { day0: day, vars: { hr: hrv(hA, hA, hA + 24) }, all: 1 });
+  conStars(L, kA, SKY.ZOD);
+  sea(L, c1 - 8, c1 + 7);
+  wheel(L, kA, X(c1 - 13), X(GY));
+  wheel(L, kA, X(c1 + 10), X(GY));
+  L.add({ type: 'sign', x: X(2), y: X(GY), txt: '올라가서 걷기 · 내릴 땐 점프', size: 12, w: 178 });
+  L.add({ type: 'flag', x: X(c1 + 17), y: X(GY), idx: 1 });                 // 쳇바퀴에서 뛰어내리며 건너뛰지 못할 만큼 떨어뜨려 둔다
+  L.zones.push({ x0: 0, x1: X(c1 + 16), cx: X(c1), sky: kA });
+  // B. 해 문: 해가 떠 있는 동안만 열린다. 별 다리는 밤에만 있다 → 밤에 건너고, 낮으로 돌려 문을 지난다.
+  //    문 너머 쳇바퀴에 선 사람이 다시 밤으로 돌려 남은 사람을 건네고, 낮으로 돌려 문을 열어 준다
+  const hB = R.pick([11, 12, 13], 12);
+  const kB = archSky(L, c2, { day0: day, vars: { hr: hrv(hB, hB, hB + 24) }, all: 1 });
+  conStars(L, kB, SKY.ZOD);
+  sea(L, c2 - 8, c2 + 7);
+  wheel(L, kB, X(c2 - 13), X(GY));
+  wheel(L, kB, X(c2 + 10), X(GY), { maxN: 1 });                  // 혼자 연습: 건너온 뒤 낮으로 돌릴 쳇바퀴
+  const sun = L.add({ type: 'cond', sky: kB, v: 'hr', val: 12, tol: 6.18, mod: 24 });
+  L.fill(c2 + 14, 0, c2 + 15, 10);
+  L.add({ type: 'door', x: X(c2 + 14) + 8, y: X(11), w: 48, h: 64, link: [sun], fast: true, style: 'sun' });
+  wheel(L, kB, X(c2 + 18), X(GY));
+  L.zones.push({ x0: X(c1 + 16), x1: X(79), cx: X(c2), sky: kB });
+  L.add({ type: 'exit', x: X(c2 + 23), y: X(GY) - 60, w: 44, h: 60 });
+  return L.done({ id: 'dusk', name: '해야 져라', sub: '밤에만 놓이는 별 다리', sci: '지구의 자전 · 낮과 밤', pack: 'sky' });
+};
+
+/* 12. 별 타고 건너 — 별의 일주 운동: 동쪽에서 떠서 6시간 뒤 남쪽 하늘 가장 높이 오고(남중), 12시간 뒤 서쪽으로 진다 */
+S.ride = (R, M) => {
+  const L = new LB(73, 17), c1 = 19, c2 = 52;
+  L.fill(0, GY, 72, 16);
+  L.spawn = { x: X(1), y: X(GY) };
+  const A = R.pick(['leo', 'sco', 'aqr', 'tau', 'vir', 'sgr', 'gem', 'psc'], 'leo'), day = SKY.dayOpp(A);   // A: 이날 해 질 때 뜨는 별자리 (판마다 다르다)
+  // A. 자정이다. 지금 막 뜨는 별자리를 타면 해 뜰 때 하늘 꼭대기에서 떨어진다 (별은 밤에만 딛고 설 수 있다).
+  //    시간을 저녁으로 되돌려, 해 질 때 뜨는 별자리를 타야 밤새 서쪽 끝까지 간다
+  const kA = archSky(L, c1, { day0: day, vars: { hr: hrv(24, 17.5, 30.5, { auto: 1.2 }) }, cons: [A, zAt(A, 2), zAt(A, 3)] });
+  conStars(L, kA, kA.cons);
+  sea(L, c1 - 8, c1 + 7);
+  wheel(L, kA, X(c1 - 13), X(GY));
+  wheel(L, kA, X(c1 + 10), X(GY));
+  L.add({ type: 'sign', x: X(2), y: X(GY), txt: '뜬 별은 12시간 뒤에 진다', size: 12, w: 150 });
+  L.add({ type: 'flag', x: X(c1 + 17), y: X(GY), idx: 1 });                 // 쳇바퀴에서 뛰어내리며 건너뛰지 못할 만큼 떨어뜨려 둔다
+  L.zones.push({ x0: 0, x1: X(c1 + 16), cx: X(c1), sky: kA });
+  // B. 남중 바위: 하늘 꼭대기 바로 밑 바위 위에 열쇠가 있다. 별이 가장 높이 왔을 때 바위에 내려서 줍고, 다시 뛰어 올라타 서쪽으로 간다
+  const kB = archSky(L, c2, { day0: day, vars: { hr: hrv(24, 17.5, 30.5, { auto: 1.2 }) }, cons: [A, zAt(A, 1), zAt(A, 3)] });
+  conStars(L, kB, kB.cons);
+  sea(L, c2 - 8, c2 - 3); sea(L, c2 + 2, c2 + 7);
+  L.fill(c2 - 2, 6, c2 + 1, 12);                                 // 바위 윗면은 별이 지나는 길보다 한 칸 반쯤 낮다 (타고 지나가기만 해서는 열쇠에 닿지 않는다)
+  L.add({ type: 'key', x: X(c2) - 11, y: X(6) - 34 });
+  wheel(L, kB, X(c2 - 13), X(GY));
+  wheel(L, kB, X(c2 + 10), X(GY));
+  L.zones.push({ x0: X(c1 + 16), x1: X(73), cx: X(c2), sky: kB });
+  L.add({ type: 'exit', x: X(c2 + 16), y: X(GY) - 60, w: 44, h: 60, locked: true });
+  return L.done({ id: 'ride', name: '별 타고 건너', sub: '해 질 때 뜨는 별이 밤새 간다', sci: '별의 일주 운동', pack: 'sky' });
+};
+
+/* 13. 빙글빙글 — 북쪽 하늘: 별은 북극성을 중심으로 시계 반대 방향으로 1시간에 15°씩 돈다 */
+S.polar = (R, M) => {
+  const L = new LB(63, 17), U = SKY.PFIG.uma, C = SKY.PFIG.cas, opp = C.ref - U.ref;
+  L.fill(0, GY, 62, 16);
+  L.spawn = { x: X(1), y: X(GY) };
+  // A. 북두칠성 관람차: 국자가 가장 낮을 때 올라타고, 쳇바퀴를 돌려 6시간(90°) 뒤 오른쪽 언덕 높이에 오면 내린다
+  const cx = X(15) + 16, cy = X(GY) - 165, SC = 4.4, h0 = R.pick([20, 21, 22], 21);
+  const kA = L.add({ type: 'sky', mode: 'polar', cx: cx, cy: cy, gy: X(GY), ring: 196, vars: { hr: hrv(h0, 18.5, 29.5, { auto: 1.2 }) },
+    figs: [{ id: 'uma', a0: 270, sc: SC }, { id: 'cas', a0: 270 + opp, sc: SC }] });
+  L.add({ type: 'star', sky: kA, con: 'uma', pa: 270, pr: U.rd * SC, w: 56, h: 12 });              // 국자
+  L.add({ type: 'star', sky: kA, con: 'uma', pa: 246, pr: 34 * SC, w: 56, h: 12 });                // 손잡이
+  sea(L, 16, 20);
+  L.fill(21, 8, 28, 12); L.fill(29, 9, 29, 12); L.fill(30, 11, 30, 12);                               // 언덕. 오른쪽 끝은 계단: 내려갔다가도 다시 올라와 쳇바퀴를 잡아 줄 수 있다 (뒤에 남은 친구를 데리러)
+  wheel(L, kA, cx - 288, X(GY));
+  wheel(L, kA, cx + 256, X(8));
+  L.add({ type: 'sign', x: X(2), y: X(GY), txt: '1시간에 15°', size: 13, w: 96 });
+  L.add({ type: 'flag', x: X(34), y: X(GY), idx: 1 });                                               // 언덕에서 뛰어내리며 건너뛰지 못할 자리
+  L.zones.push({ x0: 0, x1: X(32), cx: cx + 48, sky: kA });
+  // B. 별시계 다리: 시계가 없다. 북두칠성 국자 끝 두 별이 가리키는 눈금으로 시각을 읽어, 다리에 적힌 시각에 맞춘다 (한 눈금 = 1시간, 처음은 밤 9시)
+  const cB = X(46) + 16, SB = 2.8;
+  const kB = L.add({ type: 'sky', mode: 'polar', cx: cB, cy: 170, gy: X(GY), ring: 124, ptr: 1, noClock: 1, vars: { hr: hrv(21, 18.5, 29.5, { snap: 1 }) },
+    figs: [{ id: 'uma', a0: 262.25, sc: SB }, { id: 'cas', a0: 262.25 + opp, sc: SB }] });
+  const TT = R.pick([[24, 22], [26, 23], [27, 24], [25, 20], [23, 26], [24, 27]], [24, 22]);            // 두 다리가 놓이는 시각 (판마다 다르다)
+  sea(L, 39, 43); sea(L, 49, 53);
+  const q1 = L.add({ type: 'cond', sky: kB, v: 'hr', val: TT[0], tol: 0.49 }), q2 = L.add({ type: 'cond', sky: kB, v: 'hr', val: TT[1], tol: 0.49 });
+  L.add({ type: 'door', x: X(39), y: X(GY), w: X(5), h: 14, link: [q1], inv: true, rate: 3, style: 'bridge', at: TT[0] });
+  L.add({ type: 'door', x: X(49), y: X(GY), w: X(5), h: 14, link: [q2], inv: true, rate: 3, style: 'bridge', at: TT[1] });
+  wheel(L, kB, X(35), X(GY)); wheel(L, kB, X(45), X(GY)); wheel(L, kB, X(55), X(GY));
+  L.zones.push({ x0: X(32), x1: X(63), cx: cB, sky: kB });
+  L.add({ type: 'exit', x: X(59), y: X(GY) - 60, w: 44, h: 60 });
+  return L.done({ id: 'polar', name: '빙글빙글', sub: '북극성 둘레를 도는 별', sci: '북쪽 하늘의 일주 운동', pack: 'sky' });
+};
+
+YC.order = ['push', 'ice', 'saw', 'spring', 'raft', 'circuit', 'fire', 'balloon', 'freeze', 'light', 'dusk', 'ride', 'polar'];
+/* 묶음: 방을 만들 때 묶음째 고를 수 있다. 처음에는 첫 묶음만 골라져 있다 */
+YC.packs = [{ id: 'sci', name: '힘과 물질', ids: YC.order.slice(0, 10) }, { id: 'sky', name: '하늘', ids: ['dusk', 'ride', 'polar'] }];
 const cache = {};
 /* df: 0 노말, 1 하드. 같은 (스테이지, 씨앗, 난이도)면 늘 같은 판
    노말도 장치가 여럿 붙은 판(M.hard)이다. 하드(M.x)는 여기에 색 단추(정해진 친구만 누를 수 있다)·불 꺼진 방이 붙고,

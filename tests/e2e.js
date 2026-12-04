@@ -10,7 +10,7 @@ const { chromium } = require(process.env.PLAYWRIGHT || '/opt/npm-tools/node_modu
 const { serve } = require('../tools/serve.js');
 const ROOT = path.resolve(__dirname, '..') + '/';
 const N = +process.argv[2] || 4, TEAMS = +process.argv[3] || 1, RTC = process.argv[4] !== '0', STAGES = (process.argv[5] || 'push,ice,saw,spring,raft').split(','), SHOTS = process.argv[6] || '';
-const ALL = ['push', 'ice', 'saw', 'spring', 'raft', 'circuit', 'fire', 'balloon', 'freeze', 'light'];
+const ALL = ['push', 'ice', 'saw', 'spring', 'raft', 'circuit', 'fire', 'balloon', 'freeze', 'light', 'dusk', 'ride', 'polar'];   // 선생님 화면의 스테이지 단추 순서 (YC.order)
 
 function broker() {
   const aedes = require(DEPS + '/aedes')(), { WebSocketServer, createWebSocketStream } = require(DEPS + '/ws');
@@ -50,7 +50,11 @@ async function shot(page, name) { if (SHOTS) await page.screenshot({ path: path.
   for (const k of kids) await k.waitForFunction(() => document.getElementById('w-team').textContent !== '', null, { timeout: 15000 });
   // 팀 수 맞추기
   for (let g = 0; g < 12; g++) { const cur = +(await host.textContent('#hc-tn')); if (cur === TEAMS) break; await host.click(cur < TEAMS ? '#hc-tp' : '#hc-tm'); await sleep(120); }
-  for (const id of ALL) if (STAGES.indexOf(id) < 0) await host.click('#hc-stages .chk:nth-child(' + (ALL.indexOf(id) + 1) + ')');
+  // 스테이지 고르기: 단추를 눌러 원하는 것만 켠다 (먼저 켤 것을 켜고, 그다음 끌 것을 끈다. 편 이름 단추는 건드리지 않는다)
+  for (const pass of [true, false]) for (let i = 0; i < ALL.length; i++) {
+    const want = STAGES.indexOf(ALL[i]) >= 0, on = await host.evaluate(k => document.querySelectorAll('#hc-stages .chk:not(.pk)')[k].classList.contains('on'), i);
+    if (want !== on && want === pass) { await host.evaluate(k => document.querySelectorAll('#hc-stages .chk:not(.pk)')[k].click(), i); await sleep(60); }
+  }
   await sleep(RTC ? 4500 : 1200);                                   // 대기실에서 팀원끼리 미리 직접 연결할 시간
   await shot(host, 'host-lobby'); await shot(kids[0], 'kid-wait');
   const teamsTxt = await host.evaluate(() => [...window.YCApp.H.players.values()].map(p => p.name + ':' + p.team + '/' + p.slot).join(' '));
@@ -69,6 +73,7 @@ async function shot(page, name) { if (SHOTS) await page.screenshot({ path: path.
     for (const i of infos) if (i && i.sig && i.team >= 0 && i.ph >= 1) { const m = maps[i.team] || (maps[i.team] = {}); (m[i.stage] || (m[i.stage] = new Set())).add(i.sig); }
     const key = infos.map(i => i ? i.stage + '.' + i.ph : '-').join(' ');
     if (key !== lastKey) { lastKey = key; console.log('  ' + el.toFixed(0) + '초  스테이지.단계 [' + key + ']  기준 기기 ' + infos.map(i => i && i.anchor ? 'A' : '.').join('') + '  직접 ' + infos.map(i => i && i.net ? i.net.direct + '/' + i.net.want : '-').join(' ')); }
+    if (process.env.E2E_TRACE && Math.floor(el) % (+process.env.E2E_TRACE || 10) === 0) console.log('    ' + el.toFixed(0) + '초 ' + infos.map(i => i ? i.stg + ' ' + i.job + '@' + i.x + ',' + i.y + (i.le ? ' [' + i.le.slice(0, 40) + ']' : '') : '-').join(' | '));   // E2E_TRACE=초: 봇이 하는 일을 이따금 적는다
     for (const s of [6, 14, 30, 60, 100, 140]) if (el > s && !shots[s]) { shots[s] = 1; await shot(host, 'host-play-' + s); await shot(kids[0], 'kid0-play-' + s); await shot(kids[N - 1], 'kidN-play-' + s); }
     if (infos.every(i => i && i.ph === 2)) { directSeen++; if (infos.every(i => i.net.want === 0 || i.net.direct === i.net.want)) directAll++; }
     for (let i = 0; i < N; i++) if (infos[i] && infos[i].err) { botErr = '학생' + i + ' 봇: ' + infos[i].err + ' ' + JSON.stringify(infos[i]); }

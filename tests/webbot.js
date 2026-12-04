@@ -24,7 +24,7 @@ function shareObj(ns, solo) {
 }
 function proxy(T, s, idx) {
   const g = function () { return T.ghosts[s]; }, rep = function () { const q = g(); return (q && q.rep) || {}; };
-  const me = { get gr() { return !!rep().gr; }, get gRef() { return rep().gRef || 0; }, get fin() { return !!rep().fin && rep().sr === T.sr(); }, get dead() { return rep().dead ? 1 : 0; },
+  const me = { get gr() { return !!rep().gr; }, get gRef() { return rep().gRef || 0; }, get fin() { return !!rep().fin && rep().sr === T.sr(); }, get dead() { return rep().dead ? 1 : 0; }, get ck() { return rep().ck | 0; },
     get saw() { const r = rep(), o = T.W.byId[r.gRef]; return o && o.type === 'saw' ? o.id : 0; }, get x() { return g().x; }, get y() { return g().y; }, get vx() { return rep().vx || 0; }, get vy() { return rep().vy || 0; } };
   return { i: idx, me: me, T: null, cx: function () { const q = g(); return (q && q.vis ? q.x : rep().x || 0) + 12; }, feet: function () { const q = g(); return (q && q.vis ? q.y : rep().y || 0) + 28; }, play: function () {}, done: false, err: null, off: false, inp: {} };
 }

@@ -52,7 +52,7 @@ Guide.prototype.act = function () {
     } else this.st = 0;
   }
   else if (h.k === 'jump') { if (me.gr && this.jt <= 0 && this.jk !== key) { this.hj = 18; inp.j = 1; this.jt = 40; this.jk = key; } else { this.jt--; if (this.jt < -90) this.jk = null; if (!me.gr) { inp.r = d > 4 ? 1 : 0; inp.l = d < -4 ? 1 : 0; } } }   // 같은 알림에는 한 번만 뛴다 (못 하면 1.5초 뒤 다시)
-  else if (h.k === 'push') { inp.r = h.dir > 0 ? 1 : 0; inp.l = h.dir < 0 ? 1 : 0; }
+  else if (h.k === 'push' || h.k === 'turn') { inp.r = h.dir > 0 ? 1 : 0; inp.l = h.dir < 0 ? 1 : 0; }   // turn: 쳇바퀴 위에서 그쪽으로 걷는다
   else if (h.k === 'door') inp.en = 1;
 };
 

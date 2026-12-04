@@ -36,7 +36,7 @@ function guy(c, p, ci, t, o) {
   else if (!p.gr) { if (p.vy < -80) { sx = 0.92; sy = 1.1; } else if (p.vy > 200) { sx = 0.95; sy = 1.06; } }
   if (p.riders > 0) { sy *= 0.9; sx *= 1.06; }
   if (p.push && p.gr) lean = p.face * 0.16;
-  const walk = p.gr && Math.abs(p.vx) > 20, ph = t * 16 + p.slot;
+  const walk = p.gr && (Math.abs(p.vx) > 20 || !!p.wk), ph = t * 16 + p.slot;
   c.save(); c.translate(cx, by); c.rotate(lean); c.scale(sx, sy);
   // 발
   c.fillStyle = dark; c.strokeStyle = INK; c.lineWidth = 2;
@@ -148,8 +148,14 @@ function drawOwnBtn(c, o, t) {
 function drawDoor(c, o, t) {
   const h = o.h * (1 - o.open);
   if (o.style === 'ice' || o.style === 'bridge') {                    // 얼음 다리 · 빛다리: 녹을수록 옅어진다
-    if (h < 1) return; const a = 1 - o.open;
+    const a = 1 - o.open; if (h < 1 && o.at === undefined) return;
     if (o.style === 'ice') { c.fillStyle = 'rgba(208,235,255,' + (0.55 + 0.4 * a) + ')'; c.fillRect(o.x, o.y, o.w, h); c.strokeStyle = 'rgba(116,192,252,' + a + ')'; c.lineWidth = 2; c.strokeRect(o.x, o.y, o.w, h); c.strokeStyle = 'rgba(255,255,255,.9)'; for (let x = o.x + 14; x < o.x + o.w; x += 46) { c.beginPath(); c.moveTo(x, o.y + 3); c.lineTo(x + 16, o.y + 3); c.stroke(); } }
+    else if (o.at !== undefined) {                                       // 별빛 다리: 놓이는 시각이 적혀 있다 (없을 때도 자리는 보인다)
+      c.setLineDash([6, 6]); c.strokeStyle = 'rgba(255,255,255,.45)'; c.lineWidth = 2; c.strokeRect(o.x + 1, o.y + 1, o.w - 2, o.h - 2); c.setLineDash([]);
+      if (h >= 1) { c.fillStyle = 'rgba(255,236,153,' + (0.35 + 0.55 * a) + ')'; c.fillRect(o.x, o.y, o.w, h); c.strokeStyle = 'rgba(250,176,5,' + a + ')'; c.lineWidth = 2; c.strokeRect(o.x, o.y, o.w, h); c.fillStyle = 'rgba(255,255,255,.9)'; for (let x = o.x + 10 + ((t * 30) % 28); x < o.x + o.w - 8; x += 28) star5(c, x, o.y + 7, 3.4); }
+      const s = YC.SKY.hourStr(o.at), bw = 30 + s.length * 14; box(c, o.x + o.w / 2 - bw / 2, o.y - 52, bw, 26, 8, a > 0.5 ? '#fff3bf' : 'rgba(255,255,255,.9)', INK, 2.5); label(c, s, o.x + o.w / 2, o.y - 39, 14, INK, null);
+      return;
+    }
     else { c.fillStyle = 'rgba(102,217,232,' + (0.35 + 0.5 * a) + ')'; c.fillRect(o.x, o.y, o.w, h); c.strokeStyle = 'rgba(21,170,191,' + a + ')'; c.lineWidth = 2; c.strokeRect(o.x, o.y, o.w, h); c.fillStyle = 'rgba(255,255,255,.8)'; for (let x = o.x + ((t * 60) % 24); x < o.x + o.w - 4; x += 24) c.fillRect(x, o.y + 5, 8, 3); }
     return;
   }
@@ -167,6 +173,13 @@ function drawDoor(c, o, t) {
     return;
   }
   box(c, o.x - 4, o.y - 6, o.w + 8, 8, 2, '#495057', INK, 2);
+  if (o.style === 'sun') {                                                // 해 문: 해가 떠 있는 동안만 열린다
+    const lit = o.open > 0.5, ex = o.x + o.w / 2, ey = o.y - 30;
+    box(c, ex - 19, ey - 19, 38, 38, 10, lit ? '#fff3bf' : '#ced4da', INK, 2.5); sunIcon(c, ex, ey, 9, lit ? '#fab005' : '#868e96', t);
+    if (h < 1) return;
+    box(c, o.x, o.y, o.w, h, 3, '#ffa94d', INK, 2.5); c.save(); rr(c, o.x, o.y, o.w, h, 3); c.clip(); sunIcon(c, ex, o.y + h - 32, 12, '#fff3bf', 0); c.restore();
+    return;
+  }
   if (h < 1) return;
   c.save(); rr(c, o.x, o.y, o.w, h, 3); c.clip();
   c.fillStyle = '#ffd43b'; c.fillRect(o.x, o.y, o.w, h);
@@ -183,6 +196,7 @@ function drawHint(c, h, me, t, cx, vw) {
     c.fillStyle = '#51cf66'; c.strokeStyle = INK; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x, y + 18); c.lineTo(x - 12, y); c.lineTo(x - 5, y); c.lineTo(x - 5, y - 16); c.lineTo(x + 5, y - 16); c.lineTo(x + 5, y); c.lineTo(x + 12, y); c.closePath(); c.fill(); c.stroke();
     if (h.k === 'jump') say('점프!'); else if (Math.abs(h.x - hx) > 40) say(h.x > hx ? '여기로 →' : '← 여기로');
   } else if (h.k === 'push') say(h.dir > 0 ? '→ 밀어요!' : '← 밀어요!');
+  else if (h.k === 'turn') say(h.dir > 0 ? '→ 걸어요! (시간이 흘러요)' : '← 걸어요! (시간을 되감아요)');
   else if (h.k === 'door') say('↓ 문으로!');
   else if (h.k === 'wait') say('그대로 서 있어요!');
   else if (h.k === 'idle') say('잠깐 기다려요');
@@ -327,6 +341,123 @@ function drawSign(c, o, n, W) {
   }
 }
 
+/* ───────── 하늘 편 ───────── */
+const SKY = YC.SKY, RAD = Math.PI / 180;
+const mixc = (a, b, k) => 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * k) + ',' + Math.round(a[1] + (b[1] - a[1]) * k) + ',' + Math.round(a[2] + (b[2] - a[2]) * k) + ')';
+const mix3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+function star5(c, x, y, r) { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * 0.45 : r; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } c.closePath(); c.fill(); }
+function sunIcon(c, x, y, r, col, t) { c.strokeStyle = col; c.lineWidth = 2.5; c.lineCap = 'round'; for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + (t || 0) * 0.5; c.beginPath(); c.moveTo(x + Math.cos(a) * (r + 3), y + Math.sin(a) * (r + 3)); c.lineTo(x + Math.cos(a) * (r + 7), y + Math.sin(a) * (r + 7)); c.stroke(); } c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); }
+function moonIcon(c, x, y, r, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0.35 * Math.PI, 1.65 * Math.PI); c.arc(x + r * 0.55, y, r * 0.8, 1.42 * Math.PI, 0.58 * Math.PI, true); c.closePath(); c.fill(); }
+/* 시각을 30분 단위로 (쳇바퀴 시계) */
+function clockStr(hr) { return SKY.hourStr(Math.round(hr * 2) / 2); }
+/* 지금 방의 낮·밤: nt 0 낮 ~ 1 밤, tw 노을 */
+function skyAmb(k) {
+  if (!k) return { nt: 0, tw: 0 };
+  const nt = SKY.night(k.hr); if (k.mode === 'polar') return { nt: nt, tw: 0 };
+  const alt = Math.cos((k.hr - 12) * 15 * RAD); return { nt: nt, tw: YC.clamp(1 - Math.abs(alt) / 0.3, 0, 1) };
+}
+/* 별 그림 한 점: 밤에는 밝게, 낮에는 흐리게 (낮에도 그 자리에 있다) */
+function skyDot(c, x, y, mag, nt, hi) {
+  const r = mag <= 1 ? 3.4 : mag === 2 ? 2.6 : 2;
+  if (nt > 0.5) { c.fillStyle = 'rgba(255,247,214,' + (hi ? 1 : 0.55) * nt + ')'; if (hi && mag <= 2) { c.globalAlpha = 0.25 * nt; c.beginPath(); c.arc(x, y, r * 2.6, 0, TAU); c.fill(); c.globalAlpha = 1; } }
+  else c.fillStyle = 'rgba(60,84,130,' + (hi ? 0.34 : 0.18) + ')';
+  c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+}
+function skyLines(c, P, L, nt, hi) {
+  c.strokeStyle = nt > 0.5 ? 'rgba(170,200,255,' + (hi ? 0.6 : 0.28) * nt + ')' : 'rgba(60,84,130,' + (hi ? 0.26 : 0.13) + ')'; c.lineWidth = 1.6; c.lineJoin = 'round';
+  for (const ln of L) { c.beginPath(); let pen = false; for (const i of ln) { const p = P[i]; if (!p) { pen = false; continue; } if (pen) c.lineTo(p.x, p.y); else { c.moveTo(p.x, p.y); pen = true; } } c.stroke(); }
+}
+function compass(c, x, y, s) { box(c, x - 13, y - 13, 26, 26, 8, 'rgba(255,255,255,.92)', INK, 2.5); label(c, s, x, y + 0.5, 14, INK, null); }
+/* 남쪽 하늘 방: 하늘 띠, 해, 황도 12궁 */
+function drawArchSky(c, W, k, t, nt) {
+  const cx = k.cx, gy = k.gy;
+  c.save(); c.beginPath(); c.rect(cx - k.rx - 200, -200, k.rx * 2 + 400, gy + 200); c.clip();                 // 지평선 아래는 보이지 않는다
+  c.setLineDash([3, 10]); c.lineWidth = 2; c.strokeStyle = nt > 0.5 ? 'rgba(255,255,255,.2)' : 'rgba(43,33,24,.16)'; c.beginPath(); c.ellipse(cx, gy, k.rx, k.ry, 0, Math.PI, TAU); c.stroke(); c.setLineDash([]);
+  // 해: 정오에 꼭대기, 저녁 6시에 서쪽 지평선
+  const hs = SKY.sunH(k.hr);
+  if (Math.abs(hs) < 100) {
+    const p = SKY.arch(k, hs, 0);
+    c.fillStyle = 'rgba(255,224,102,.28)'; c.beginPath(); c.arc(p.x, p.y, 44 + Math.sin(t * 2) * 2, 0, TAU); c.fill();
+    sunIcon(c, p.x, p.y, 21, '#ffd43b', t); c.strokeStyle = INK; c.lineWidth = 2.5; c.beginPath(); c.arc(p.x, p.y, 21, 0, TAU); c.stroke();
+  }
+  // 별자리 (발판이 있는 별자리는 또렷하게)
+  for (const id of SKY.ZOD) {
+    const f = SKY.ZFIG[id], lon = SKY.lonOf(id), Hc = SKY.hourAngle(lon, k.day, k.hr); if (Math.abs(Hc) > 118) continue;
+    const hi = !!k.all || (k.cons && k.cons.indexOf(id) >= 0), P = [];
+    for (const q of f.p) { const H = SKY.hourAngle(lon + q[0], k.day, k.hr); P.push(Math.abs(H) < 91 ? SKY.arch(k, H, q[1]) : null); }
+    skyLines(c, P, f.l, nt, hi);
+    f.p.forEach((q, i) => { if (P[i]) skyDot(c, P[i].x, P[i].y, q[2], nt, hi); });
+    if (Math.abs(Hc) < 84 && (hi || nt > 0.5)) { const q = SKY.arch(k, Hc, -4.8); label(c, f.ko, q.x, q.y, 12, nt > 0.5 ? 'rgba(255,255,255,' + (hi ? 0.95 : 0.5) + ')' : 'rgba(60,84,130,.55)', nt > 0.5 && hi ? 'rgba(11,20,55,.8)' : null); }
+  }
+  c.restore();
+  compass(c, cx - k.rx, gy - 18, '동'); compass(c, cx + k.rx, gy - 18, '서');
+}
+/* 북쪽 하늘 방: 북극성, 눈금 고리(한 눈금 = 15° = 1시간), 북두칠성과 카시오페이아자리 */
+function drawPolarSky(c, W, k, t, nt) {
+  const cx = k.cx, cy = k.cy, gy = k.gy, R = k.ring;
+  c.save(); c.beginPath(); c.rect(cx - R - 120, -200, R * 2 + 240, gy + 200); c.clip();
+  c.strokeStyle = 'rgba(255,255,255,.2)'; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, R, 0, TAU); c.stroke();
+  for (let i = 0; i < 24; i++) { const a = i * 15 * RAD, big = i % 6 === 0, r1 = R + (big ? 9 : 5); c.strokeStyle = 'rgba(255,255,255,' + (big ? 0.75 : 0.45) + ')'; c.lineWidth = big ? 3 : 2; c.beginPath(); c.moveTo(cx + Math.cos(a) * (R - 5), cy - Math.sin(a) * (R - 5)); c.lineTo(cx + Math.cos(a) * r1, cy - Math.sin(a) * r1); c.stroke(); }
+  { const low = cy + R + 24 < gy, a0 = (low ? 205 : 112) * RAD, a1 = (low ? 250 : 150) * RAD, rr0 = R + 20; c.strokeStyle = 'rgba(255,236,153,.8)'; c.lineWidth = 3; c.lineCap = 'round'; c.beginPath(); c.arc(cx, cy, rr0, -a0, -a1, true); c.stroke();        // 도는 방향 (시계 반대 방향)
+    const ex = cx + Math.cos(a1) * rr0, ey = cy - Math.sin(a1) * rr0, d = a1 + Math.PI / 2; c.fillStyle = 'rgba(255,236,153,.9)'; c.beginPath(); c.moveTo(ex + Math.cos(d) * 9, ey - Math.sin(d) * 9); c.lineTo(ex + Math.cos(d + 2.5) * 8, ey - Math.sin(d + 2.5) * 8); c.lineTo(ex + Math.cos(d - 2.5) * 8, ey - Math.sin(d - 2.5) * 8); c.closePath(); c.fill(); }
+  let ptr = null;
+  for (const g of k.figs || []) {
+    const f = SKY.PFIG[g.id], P = [];
+    for (let i = 0; i < f.p.length; i++) { const q = SKY.polarStar(k, g, i), p = SKY.polar(k, q.ang, q.rad); p.ang = q.ang; P.push(p.y < gy - 2 ? p : null); }
+    skyLines(c, P, f.l, 1, true);
+    f.p.forEach((q, i) => { if (P[i]) skyDot(c, P[i].x, P[i].y, q[2], 1, true); });
+    let sx = 0, sy = 0, m = 0; for (const p of P) if (p) { sx += p.x; sy += p.y; m++; }
+    if (m) {
+      const mx = sx / m, my = sy / m, dx = mx - cx, dy = my - cy, L = Math.hypot(dx, dy) || 1;
+      let lx = mx + dx / L * 34, ly = my + dy / L * 26;
+      if (ly > gy - 16) { lx = mx - dx / L * 20; ly = my - dy / L * 44; }            // 땅에 가려질 자리면 안쪽(북극성 쪽)에 쓴다
+      label(c, f.ko, lx, ly, 12, 'rgba(255,255,255,.95)', 'rgba(11,20,55,.8)');
+    }
+    if (g.id === 'uma' && P[0] && P[1]) ptr = (P[0].ang + P[1].ang) / 2;
+  }
+  if (k.ptr && ptr !== null) {                                              // 국자 끝 두 별을 이으면 북극성: 그 줄이 시곗바늘이다
+    const a = ptr * RAD; c.setLineDash([5, 7]); c.strokeStyle = 'rgba(255,236,153,.85)'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(cx + Math.cos(a) * 12, cy - Math.sin(a) * 12); c.lineTo(cx + Math.cos(a) * (R - 8), cy - Math.sin(a) * (R - 8)); c.stroke(); c.setLineDash([]);
+    c.fillStyle = '#ffe066'; c.strokeStyle = INK; c.lineWidth = 2; c.beginPath(); c.arc(cx + Math.cos(a) * R, cy - Math.sin(a) * R, 6, 0, TAU); c.fill(); c.stroke();
+    const h = k.vars.hr.home, ha = (270 + 15 * (h - k.hr0)) * RAD, hx = cx + Math.cos(ha) * (R + 30), hy = cy - Math.sin(ha) * (R + 30), s = '처음 ' + SKY.hourStr(h);      // 처음 시각의 눈금
+    box(c, hx - 44, hy - 12, 88, 24, 8, 'rgba(255,255,255,.92)', INK, 2); label(c, s, hx, hy + 0.5, 12, INK, null);
+  }
+  c.fillStyle = 'rgba(255,255,255,.3)'; c.beginPath(); c.arc(cx, cy, 13 + Math.sin(t * 3) * 1.5, 0, TAU); c.fill();
+  c.fillStyle = '#fff7d6'; star5(c, cx, cy, 8); label(c, '북극성', cx, cy - 20, 12, 'rgba(255,255,255,.95)', 'rgba(11,20,55,.8)');
+  c.restore();
+  compass(c, cx, gy - 18, '북');
+}
+/* 별 발판: 밤에 지평선 위에 있을 때만 딛고 설 수 있다. 낮에는 자리만 흐리게 보인다 */
+function drawStarPad(c, o, k, t) {
+  if (!o.up) return;
+  const x = o.x, y = o.y, w = o.w, h = o.h;
+  if (!o.vis) { c.setLineDash([5, 5]); c.strokeStyle = 'rgba(43,33,24,.3)'; c.lineWidth = 2; rr(c, x + 1, y + 1, w - 2, h - 2, 5); c.stroke(); c.setLineDash([]); return; }
+  const d = SKY.mod(k.hr, 24), warn = k.mode !== 'polar' && ((d > 4.9 && d < 6) || (d > 18 && d < 18.5)) && Math.sin(t * 22) > 0;      // 해 뜨기 직전: 깜빡인다 (곧 사라진다)
+  c.fillStyle = 'rgba(255,236,153,.3)'; c.beginPath(); c.ellipse(x + w / 2, y + h / 2, w / 2 + 10, h / 2 + 9, 0, 0, TAU); c.fill();
+  box(c, x, y, w, h, 6, warn ? '#fff9db' : '#ffe066', INK, 2.5);
+  c.fillStyle = '#fff'; star5(c, x + w / 2, y + h / 2, 4.4); c.fillStyle = 'rgba(255,255,255,.85)'; c.fillRect(x + 7, y + 2.5, 9, 2.5); c.fillRect(x + w - 16, y + 2.5, 9, 2.5);
+}
+/* 쳇바퀴: 기둥 위의 발판. 그 위에서 걸으면 하늘이 돈다 */
+function drawWheel(c, o, W, n, t) {
+  if (o.maxN && n > o.maxN) return;
+  const k = W.byId[o.sky], x = o.x, y = o.y, w = o.w, by = o.base, v = k ? k[o.v || 'hr'] : 0, cxw = x + w / 2;
+  c.strokeStyle = INK; c.lineWidth = 2.5; c.lineJoin = 'round';
+  for (const px of [x + 12, x + w - 18]) { c.fillStyle = '#a8703d'; c.fillRect(px, y + 10, 6, by - y - 10); c.strokeRect(px, y + 10, 6, by - y - 10); }
+  c.beginPath(); c.moveTo(x + 15, y + 24); c.lineTo(x + w - 15, by - 8); c.moveTo(x + w - 15, y + 24); c.lineTo(x + 15, by - 8); c.strokeStyle = '#8d5a22'; c.lineWidth = 3; c.stroke();
+  // 굴대 둘 (하늘이 도는 만큼 돈다)
+  box(c, x, y, w, o.h, 7, '#d9944a', INK, 2.5);
+  for (const gx of [x + 9, x + w - 9]) { c.fillStyle = '#f0b55f'; c.strokeStyle = INK; c.lineWidth = 2.5; c.beginPath(); c.arc(gx, y + 7, 10, 0, TAU); c.fill(); c.stroke(); const a = v * 2.4; c.lineWidth = 2; c.beginPath(); for (let i = 0; i < 3; i++) { const q = a + i * TAU / 3; c.moveTo(gx, y + 7); c.lineTo(gx + Math.cos(q) * 8, y + 7 + Math.sin(q) * 8); } c.stroke(); }
+  c.fillStyle = '#8d5a22'; for (let i = 0; i < 4; i++) { const q = ((i * 16 - v * 30) % 64 + 64) % 64; c.fillRect(x + 20 + q * (w - 46) / 64, y + 3, 3, o.h - 6); }      // 발판 위의 줄무늬가 흘러간다
+  if (o.net) { const d = Math.sign(o.net) * (o.dir || 1); arrow(c, cxw - d * 15, y + o.h + 14, 30, d, o.on ? '#ffd43b' : '#ced4da', 6); }
+  // 시계: 이 방의 시각
+  if (k && !k.noClock) {
+    const nt = SKY.night(k.hr), bx = cxw - 60, byy = y - 92;
+    c.strokeStyle = nt >= 0.5 ? '#aab4d8' : INK; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x + w - 4, y + 2); c.lineTo(x + w + 8, y - 6); c.lineTo(x + w + 8, byy + 16); c.stroke();
+    box(c, bx, byy, 120, 30, 9, nt >= 0.5 ? '#1c2a5e' : '#fff9db', nt >= 0.5 ? '#aab4d8' : INK, 2.5);
+    if (nt >= 0.5) moonIcon(c, bx + 17, byy + 15, 8, '#ffe066'); else sunIcon(c, bx + 17, byy + 15, 4.5, '#fab005', 0);
+    label(c, clockStr(k.hr), bx + 72, byy + 16, 13, nt >= 0.5 ? '#fff' : INK, null);
+  }
+}
+
 /* ───────── 그리는 사람 ───────── */
 function Renderer(canvas) { this.cv = canvas; this.ctx = canvas.getContext('2d'); this.sc = 1; this.vw = VW; this.vh = VH; this.cache = null; this.ckey = ''; this.cam = { x: 0, y: 0, set: false }; this.fx = []; this.lastT = 0; }
 /* 캔버스를 CSS 크기에 맞춘다. 화면 비율이 달라도 세로 544를 기준으로 하고 가로는 더 넓게 보여 준다 */
@@ -370,6 +501,11 @@ Renderer.prototype.buildCache = function (W) {
     if (!sol(tx + 1, ty) && tx < W.cols - 1) { c.moveTo(x + T, y); c.lineTo(x + T, y + T); }
     c.stroke();
   }
+  this.ncache = null;
+  if (W.skies && W.skies.length) {                                         // 하늘 편: 밤에 덮어 그릴 어두운 땅
+    const nc = this.ncache = document.createElement('canvas'); nc.width = cv.width; nc.height = cv.height;
+    const d = nc.getContext('2d'); d.drawImage(cv, 0, 0); d.globalCompositeOperation = 'source-atop'; d.fillStyle = 'rgba(16,22,60,.6)'; d.fillRect(0, 0, nc.width, nc.height);
+  }
   this.cdef = W.def; this.csc = sc;
 };
 Renderer.prototype.spark = function (kind, x, y, n, col) {
@@ -389,6 +525,10 @@ Renderer.prototype.draw = function (v) {
   let tx, ty;
   if (v.focus) { tx = v.focus.x - vw / 2; ty = v.focus.y - vh * 0.6; }
   else { let a = 1e9, b = -1e9, m = 0, k = 0; for (const p of v.people) { a = Math.min(a, p.x); b = Math.max(b, p.x); m += p.y; k++; } if (!k) { tx = this.cam.x; ty = this.cam.y; } else { tx = (a + b) / 2 + PW / 2 - vw / 2; ty = m / k - vh * 0.6; } }
+  // 하늘 방: 하늘 띠가 다 보이게 방 가운데를 비추되, 내 캐릭터는 늘 화면 안에 둔다
+  let zone = null;
+  { const Z = W.def.zones, fx = tx + vw / 2; if (Z) for (const z of Z) if (fx >= z.x0 && fx < z.x1) { zone = z; break; }
+    if (zone) { const m = Math.min(110, vw * 0.14); tx = YC.clamp(zone.cx - vw / 2, fx + m - vw, fx - m); } }
   tx = W.w <= vw ? (W.w - vw) / 2 : YC.clamp(tx, 0, W.w - vw);
   ty = W.h <= vh ? W.h - vh : YC.clamp(ty, 0, W.h - vh);
   if (!this.cam.set || Math.abs(tx - this.cam.x) > 600) { this.cam.x = tx; this.cam.y = ty; this.cam.set = true; }
@@ -396,24 +536,33 @@ Renderer.prototype.draw = function (v) {
   const cx = this.cam.x, cy = this.cam.y;
   // 하늘
   c.setTransform(1, 0, 0, 1, 0, 0);
-  const g = c.createLinearGradient(0, 0, 0, this.cv.height); g.addColorStop(0, '#aee3ff'); g.addColorStop(1, '#eafaf1'); c.fillStyle = g; c.fillRect(0, 0, this.cv.width, this.cv.height);
+  const zsky = zone ? W.byId[zone.sky] : null, A0 = skyAmb(zsky), amb = this.amb || (this.amb = { nt: A0.nt, tw: A0.tw });
+  { const ka = Math.min(1, dt * 7); amb.nt += (A0.nt - amb.nt) * ka; amb.tw += (A0.tw - amb.tw) * ka; if (!W.skies || !W.skies.length) { amb.nt = 0; amb.tw = 0; } }
+  const nt = amb.nt, tw = amb.tw;
+  const top = mix3(mix3([174, 227, 255], [11, 18, 52], nt), [86, 92, 160], tw * 0.55), bot = mix3(mix3([234, 250, 241], [38, 50, 100], nt), [255, 176, 120], tw * 0.85);
+  const g = c.createLinearGradient(0, 0, 0, this.cv.height); g.addColorStop(0, mixc(top, top, 0)); g.addColorStop(1, mixc(bot, bot, 0)); c.fillStyle = g; c.fillRect(0, 0, this.cv.width, this.cv.height);
   c.setTransform(sc, 0, 0, sc, 0, 0);
+  if (nt > 0.03) { for (let i = 0; i < 90; i++) { const x = hash(i, 7) * vw, y = hash(i, 13) * vh * 0.8, tk = 0.55 + 0.45 * Math.sin(t * (1 + hash(i, 3) * 2) + i); c.fillStyle = 'rgba(255,255,255,' + (nt * tk * (0.35 + hash(i, 5) * 0.5)) + ')'; c.fillRect(x, y, hash(i, 9) < 0.2 ? 2.4 : 1.6, hash(i, 9) < 0.2 ? 2.4 : 1.6); } }   // 잔별
   if (!v.plain) {
-    c.fillStyle = 'rgba(255,255,255,.85)';
+    c.fillStyle = 'rgba(255,255,255,' + 0.85 * (1 - 0.88 * nt) + ')';
     for (let i = 0; i < 6; i++) { const x = ((i * 310 + 80 - cx * 0.12 - t * 4) % (vw + 300) + vw + 300) % (vw + 300) - 150, y = 50 + (i * 53) % 130; c.beginPath(); c.arc(x, y, 22, 0, TAU); c.arc(x + 26, y - 9, 28, 0, TAU); c.arc(x + 56, y, 20, 0, TAU); c.fill(); }
-    for (let L = 0; L < 2; L++) { c.fillStyle = L ? '#b5e3bf' : '#cfeeda'; const par = L ? 0.3 : 0.18, base = vh - (L ? 120 : 170), per = L ? 260 : 380; c.beginPath(); c.moveTo(0, vh); for (let x = -per; x <= vw + per; x += 20) { const wx = x + cx * par; c.lineTo(x, base - Math.sin(wx / per * TAU) * (L ? 36 : 50) - Math.sin(wx / per * TAU * 2.3) * 12); } c.lineTo(vw, vh); c.closePath(); c.fill(); }
+    for (let L = 0; L < 2; L++) { c.fillStyle = nt > 0.01 ? mixc(L ? [181, 227, 191] : [207, 238, 218], L ? [22, 32, 70] : [30, 42, 86], nt) : (L ? '#b5e3bf' : '#cfeeda'); const par = L ? 0.3 : 0.18, base = vh - (L ? 120 : 170), per = L ? 260 : 380; c.beginPath(); c.moveTo(0, vh); for (let x = -per; x <= vw + per; x += 20) { const wx = x + cx * par; c.lineTo(x, base - Math.sin(wx / per * TAU) * (L ? 36 : 50) - Math.sin(wx / per * TAU * 2.3) * 12); } c.lineTo(vw, vh); c.closePath(); c.fill(); }
   }
   c.translate(-cx, -cy);
+  // 하늘 편: 보이는 방의 하늘 (땅보다 먼저 그려, 지평선 아래와 땅 뒤는 가려진다)
+  if (W.skies) for (const k of W.skies) { const R = (k.mode === 'polar' ? k.ring : k.rx) + 140; if (k.cx + R < cx || k.cx - R > cx + vw) continue; if (k.mode === 'polar') drawPolarSky(c, W, k, t, nt); else drawArchSky(c, W, k, t, k === zsky ? nt : SKY.night(k.hr)); }
   // 땅
   if (!this.cache || this.cdef !== W.def || this.csc !== sc) this.buildCache(W);   // 판(씨앗·난이도)마다 땅 모양이 다르므로 판 자체로 맞춘다
   c.drawImage(this.cache, 0, 0, this.cache.width / sc, this.cache.height / sc);
+  if (nt > 0.01 && this.ncache) { c.globalAlpha = nt; c.drawImage(this.ncache, 0, 0, this.ncache.width / sc, this.ncache.height / sc); c.globalAlpha = 1; }
   if (W.n <= 2) for (let yy = 0; yy < W.rows; yy++) for (let xx = 0; xx < W.cols; xx++) { const q = W.ch(xx, yy); if ((q === 's' && W.n <= 1) || q === 'd') { box(c, xx * T + 1, yy * T + 1, T - 2, T - 2, 6, '#d0ebff', '#4dabf7', 2.5); label(c, q === 's' ? '혼자' : '둘이', xx * T + 16, yy * T + 16, 10, '#1c7ed6', null); } }
   const n = W.n, O = W.objs; curCols = v.cols || null;
   for (const o of O) if (o.type === 'exit') drawExit(c, o, t); else if (o.type === 'flag') drawFlag(c, o, v.ck >= o.idx); else if (o.type === 'sign') drawSign(c, o, n, W);
     else if (o.type === 'wire') drawWire(c, o, W, t); else if (o.type === 'cell') drawCell(c, o); else if (o.type === 'bulb') drawBulb(c, o, W, t);
     else if (o.type === 'mirror') drawMirror(c, o, W); else if (o.type === 'sensor') drawSensor(c, o, t); else if (o.type === 'beam') drawSource(c, o);
-  for (const o of O) if (o.type === 'lift') drawLift(c, o, W, t); else if (o.type === 'door') drawDoor(c, o, t); else if (o.type === 'btn') drawBtn(c, o, n, t); else if (o.type === 'pad') drawPad(c, o, n); else if (o.type === 'saw') drawSaw(c, o); else if (o.type === 'raft') { o._n = n; drawRaft(c, o); }
+  for (const o of O) if (o.type === 'lift') drawLift(c, o, W, t); else if (o.type === 'door') drawDoor(c, o, t); else if (o.type === 'btn') drawBtn(c, o, n, t); else if (o.type === 'pad') drawPad(c, o, n); else if (o.type === 'saw') drawSaw(c, o); else if (o.type === 'raft') { o._n = n; drawRaft(c, o); } else if (o.type === 'wheel') drawWheel(c, o, W, n, t);
   for (const o of O) if (o.type === 'box') drawBox(c, o, n);
+  if (W.stars) for (const o of W.stars) drawStarPad(c, o, W.byId[o.sky], t);
   drawNeedAll(c, W, n);
   for (const o of W.fires) drawFire(c, o, t);
   for (const src of W.beams) { const r = YC.traceBeam(W, src); c.lineCap = 'round'; c.lineJoin = 'round'; for (const [lw, col] of [[10, 'rgba(255,236,153,.35)'], [4, 'rgba(255,212,59,.95)'], [1.5, '#fff']]) { c.strokeStyle = col; c.lineWidth = lw; c.beginPath(); r.pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke(); } }

@@ -10,6 +10,7 @@
 */
 (function (root) {
 'use strict';
+const SKY = (typeof module !== 'undefined' && module.exports) ? require('./sky.js') : root.YCSky;     // 하늘 편의 하늘 계산
 
 const T = 32, PW = 24, PH = 28, SAW_TH = 10;
 const G = 1800, JUMP_V = 536, MOVE = 170, MAX_FALL = 1000;
@@ -45,7 +46,7 @@ function needOf(spec, n) {
 function LB(w, h) {
   this.w = w; this.h = h; this.g = [];
   for (let y = 0; y < h; y++) this.g.push(new Array(w).fill(' '));
-  this.objs = []; this.spawn = { x: 2 * T, y: 13 * T };
+  this.objs = []; this.spawn = { x: 2 * T, y: 13 * T }; this.zones = [];
 }
 LB.prototype.fill = function (x0, y0, x1, y1, ch) {
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (y >= 0 && y < this.h && x >= 0 && x < this.w) this.g[y][x] = ch === undefined ? '#' : ch;
@@ -54,12 +55,14 @@ LB.prototype.fill = function (x0, y0, x1, y1, ch) {
 LB.prototype.add = function (o) { this.objs.push(o); return o; };
 LB.prototype.done = function (meta) {
   this.objs.forEach((o, i) => { o.id = i + 1; });
-  for (const o of this.objs) { if (o.link) o.link = o.link.map(x => typeof x === 'number' ? x : x.id); if (o.nlink) o.nlink = o.nlink.map(x => typeof x === 'number' ? x : x.id); }
-  return Object.assign({ w: this.w, h: this.h, g: this.g.map(r => r.join('')), objs: this.objs, spawn: this.spawn }, meta);
+  for (const o of this.objs) { if (o.link) o.link = o.link.map(x => typeof x === 'number' ? x : x.id); if (o.nlink) o.nlink = o.nlink.map(x => typeof x === 'number' ? x : x.id); if (o.sky && typeof o.sky === 'object') o.sky = o.sky.id; }
+  for (const z of this.zones) if (z.sky && typeof z.sky === 'object') z.sky = z.sky.id;
+  return Object.assign({ w: this.w, h: this.h, g: this.g.map(r => r.join('')), objs: this.objs, spawn: this.spawn, zones: this.zones }, meta);
 };
 
 /* ───────────────────────── 세계 ───────────────────────── */
-const SOLID = { box: 1, door: 1, lift: 1, pad: 1, raft: 1 };
+const SOLID = { box: 1, door: 1, lift: 1, pad: 1, raft: 1, wheel: 1, star: 1 };
+const SKV = ['hr', 'day', 'lun'];                 // 하늘의 숫자 셋: 시각 · 날짜 · 음력
 
 function initObj(o) {
   switch (o.type) {
@@ -77,6 +80,11 @@ function initObj(o) {
     case 'fire': o.out = 0; break;
     case 'sensor': o.on = 0; o.lit = 0; o.hold = 0; break;
     case 'relay': o.on = 0; o.hold = 0; break;
+    /* ── 하늘 편 ── sky: 방 하나의 하늘(숫자 셋). wheel: 쳇바퀴. star: 별 발판(하늘에 실려 움직인다). cond: 하늘이 정해진 모습일 때 켜진다 */
+    case 'sky': for (const v of SKV) { const c = o.vars && o.vars[v]; o[v] = c ? c.home : (o[v + '0'] || 0); } if (o.hr0 === undefined) o.hr0 = o.hr; break;
+    case 'wheel': o.on = 0; o.load = 0; o.net = 0; break;
+    case 'star': o.vis = 0; o.up = 0; o.al = 0; o.w = o.w || 56; o.h = o.h || 12; o.x = 0; o.y = -999; break;
+    case 'cond': o.on = 0; break;
   }
 }
 
@@ -84,8 +92,9 @@ function rectOf(o) {
   switch (o.type) {
     case 'box': return o.rs > 0 ? null : o;
     case 'door': { const h = o.h * (1 - o.open); return h < 1 ? null : { x: o.x, y: o.y, w: o.w, h: h }; }
-    case 'lift': case 'raft': return o;
+    case 'lift': case 'raft': case 'wheel': return o;
     case 'pad': return { x: o.x, y: o.y + o.comp, w: o.w, h: o.fy - o.y - o.comp };
+    case 'star': return o.vis ? o : null;         // 밤에, 지평선 위에 있을 때만 딛고 설 수 있다
   }
   return null;
 }
@@ -96,6 +105,7 @@ function World(def) {
   this.objs = []; this.byId = {}; this.solids = []; this.ev = [];
   this.btns = []; this.saws = []; this.waters = []; this.flags = []; this.boxes = []; this.doors = []; this.kickers = []; this.key = null; this.exit = null;
   this.fires = []; this.sensors = []; this.beams = []; this.relays = []; this.mirrorAt = {}; this.sensorAt = {};
+  this.skies = []; this.wheels = []; this.stars = []; this.conds = [];
   for (let i = 0; i < def.objs.length; i++) {
     const o = Object.assign({}, def.objs[i]); o.id = i + 1; initObj(o);
     this.objs.push(o); this.byId[o.id] = o;
@@ -105,9 +115,19 @@ function World(def) {
     else if (o.type === 'fire') this.fires.push(o); else if (o.type === 'beam') this.beams.push(o); else if (o.type === 'relay') this.relays.push(o);
     else if (o.type === 'sensor') { this.sensors.push(o); this.sensorAt[floor(o.y / T) * def.w + floor(o.x / T)] = o; }
     else if (o.type === 'mirror') this.mirrorAt[floor(o.y / T) * def.w + floor(o.x / T)] = o;
+    else if (o.type === 'sky') this.skies.push(o); else if (o.type === 'wheel') this.wheels.push(o); else if (o.type === 'star') this.stars.push(o); else if (o.type === 'cond') this.conds.push(o);
   }
+  this.placeSky();
   this.snap = null;                             // 소리·효과용: 지난 틱의 모습
 }
+/* 하늘의 숫자 셋에서 별 발판의 자리를 정한다. 숫자만 같으면 어느 기기에서나 같은 자리다 */
+World.prototype.placeSky = function () {
+  for (const o of this.stars) {
+    const k = this.byId[o.sky]; if (!k) continue;
+    const p = SKY.place(k, o), nt = SKY.night(k.hr);
+    o.x = p.x - o.w / 2; o.y = p.y - o.h / 2; o.up = p.up ? 1 : 0; o.al = nt; o.vis = p.up && nt >= 0.5 ? 1 : 0;
+  }
+};
 World.prototype.ch = function (tx, ty) {
   if (tx < 0 || tx >= this.cols) return '#';
   if (ty < 0 || ty >= this.rows) return ' ';
@@ -127,12 +147,13 @@ World.prototype.buildSolids = function () {
   const S = this.solids; S.length = 0;
   for (const o of this.objs) {
     if (!SOLID[o.type]) continue;
-    const r = rectOf(o); let s = o._s;
+    const r = o.type === 'wheel' && o.maxN && this.n > o.maxN ? null : rectOf(o); let s = o._s;      // maxN: 팀이 이 인원 이하일 때만 있는 쳇바퀴 (혼자 연습용)
     if (!r) { if (s) s.gone = true; continue; }
-    if (!s) s = o._s = { ref: o.id, x: r.x, y: r.y, w: r.w, h: r.h, dx: 0, dy: 0, obj: o, gone: false, ctr: o.type === 'raft' };
+    if (!s) s = o._s = { ref: o.id, x: r.x, y: r.y, w: r.w, h: r.h, dx: 0, dy: 0, obj: o, gone: false, ctr: o.type === 'raft', ow: o.type === 'star' || o.type === 'wheel' };   // ow: 위에서 내려앉을 때만 막는 발판 (별 발판·쳇바퀴: 옆이나 아래로는 지나다닌다)
     else if (s.gone || abs(r.x - s.x) > 90 || abs(r.y - s.y) > 90) { s.dx = 0; s.dy = 0; s.gone = false; }   // 순간이동은 밀지 않는다
     else { s.dx = r.x - s.x; s.dy = o.type === 'door' ? r.h - s.h : r.y - s.y; }
     s.x = r.x; s.y = r.y; s.w = r.w; s.h = r.h; S.push(s);
+    if (s.ow) s.rise = s.dy < -0.01 ? (s.rise | 0) + 1 : 0;                                   // 몇 틱째 떠오르는 중인가 (통신이 늦을 때 한두 틱 튀는 것은 치지 않는다)
   }
 };
 /* 주고받는 모양 */
@@ -150,8 +171,11 @@ function packObj(o) {
     case 'fire': return [r2(o.out)];
     case 'sensor': return [o.on | (o.lit << 1)];
     case 'relay': return [o.on, r1(o.hold)];
+    case 'sky': return [r3(o.hr), r2(o.day), r2(o.lun)];
+    case 'wheel': return [o.load | (o.on << 3) | ((o.net + 8) << 4)];
+    case 'cond': return [o.on];
   }
-  return 0;
+  return 0;                                       // 별 발판은 보내지 않는다 (하늘의 숫자에서 바로 나온다)
 }
 function applyObj(o, a, b, k) {
   if (!a) return;
@@ -174,10 +198,13 @@ function applyObj(o, a, b, k) {
     case 'fire': o.out = lerp(a[0], b[0], k); break;
     case 'sensor': o.on = a[0] & 1; o.lit = (a[0] >> 1) & 1; break;
     case 'relay': o.on = a[0]; o.hold = a[1]; break;
+    case 'sky': o.hr = lerp(a[0], b[0], k); o.day = lerp(a[1], b[1], k); o.lun = lerp(a[2], b[2], k); break;
+    case 'wheel': o.load = a[0] & 7; o.on = (a[0] >> 3) & 1; o.net = ((a[0] >> 4) & 15) - 8; break;
+    case 'cond': o.on = a[0]; break;
   }
 }
 World.prototype.pack = function () { const out = []; for (const o of this.objs) out.push(packObj(o)); return out; };
-World.prototype.apply = function (a, b, k) { const O = this.objs; for (let i = 0; i < O.length; i++) applyObj(O[i], a[i], b ? b[i] : null, k || 0); };
+World.prototype.apply = function (a, b, k) { const O = this.objs; for (let i = 0; i < O.length; i++) applyObj(O[i], a[i], b ? b[i] : null, k || 0); if (this.stars.length) this.placeSky(); };
 /* 달라진 점을 보고 소리·효과 신호를 만든다 (기준 기기든 아니든 같은 방식) */
 World.prototype.observe = function () {
   const ev = this.ev; const first = !this.snap; const S = this.snap || (this.snap = {});
@@ -197,6 +224,8 @@ World.prototype.observe = function () {
       case 'exit': if (!first && p.open !== o.open) ev.push(['unlock', o.id]); p.open = o.open; break;
       case 'fire': if (!first && (p.out < 0.5) !== (o.out < 0.5)) ev.push([o.out >= 0.5 ? 'fout' : 'fon', o.id]); p.out = o.out; break;
       case 'sensor': if (!first && p.on !== o.on && o.on) ev.push(['lit', o.id]); p.on = o.on; break;
+      case 'sky': { const nt = SKY.isNight(o.hr) ? 1 : 0; if (!first && p.nt !== nt) ev.push([nt ? 'dusk' : 'dawn', o.id]); p.nt = nt; break; }   // 해가 지고 뜰 때
+      case 'cond': if (!first && p.on !== o.on) ev.push(['btn', o.id, o.on]); p.on = o.on; break;
     }
   }
 };
@@ -212,8 +241,13 @@ function bodyMoveX(W, B, S, dx) {
   for (let pass = 0; pass < 2; pass++) {
     let any = false;
     for (let i = 0; i < S.length; i++) {
-      const s = S[i]; if (pass && s.ref < 0) continue;
-      if (B.x < s.x + s.w && B.x + B.w > s.x && B.y < s.y + s.h && B.y + B.h > s.y) { B.x = c0 <= s.x + s.w / 2 ? s.x - B.w : s.x + s.w; hit = s.ref || 1; any = true; }
+      const s = S[i]; if (s.ow || (pass && s.ref < 0)) continue;
+      if (B.x < s.x + s.w && B.x + B.w > s.x && B.y < s.y + s.h && B.y + B.h > s.y) {
+        const nx = c0 <= s.x + s.w / 2 ? s.x - B.w : s.x + s.w;
+        // 겹친 친구(허깨비)에게서 물러날 자리가 벽 속이면 물러나지 않고 제자리에 선다 (벽·판 끝에 붙어 선 채 통신이 늦어 겹친 친구에게 밀려, 벽 속이나 판 밖으로 나가 버리지 않게)
+        if (s.ref < 0 && W.hit(nx, B.y, B.w, B.h)) { B.x = c0 - B.w / 2; hit = s.ref; continue; }
+        B.x = nx; hit = s.ref || 1; any = true;
+      }
     }
     if (!any) break;
   }
@@ -234,7 +268,7 @@ function bodyMoveY(W, B, S, dy) {
       if (s.ctr && B.cp) { const cx = B.x + B.w / 2; if (cx < s.x || cx > s.x + s.w) continue; }       // 뗏목: 몸 가운데가 위에 있어야 올라선 것
       if (y0 + B.h <= s.y + 6) { B.y = s.y - B.h; land = { ref: s.ref, ty: 0, s: s }; }
     }
-    else if (dy < 0) { if (y0 >= s.y + s.h - 6) { B.y = s.y + s.h; bump = true; } }
+    else if (dy < 0) { if (!s.ow && y0 >= s.y + s.h - 6) { B.y = s.y + s.h; bump = true; } }
   }
   return { land: land, bump: bump };
 }
@@ -243,7 +277,7 @@ function bodyMoveY(W, B, S, dy) {
 function Player(slot) {
   this.slot = slot; this.w = PW; this.h = PH; this.cp = true;
   this.x = 0; this.y = 0; this.vx = 0; this.vy = 0; this.face = 1; this.dir = 0;
-  this.gr = false; this.gRef = 0; this.gOff = 0; this.hRef = 0; this.hOff = 0; this.pu = 0; this.mat = '#';
+  this.gr = false; this.gRef = 0; this.gOff = 0; this.hRef = 0; this.hOff = 0; this.pu = 0; this.mat = '#'; this.wk = 0;   // wk: 쳇바퀴 위에서 걷는 쪽
   this.saw = 0; this.sawS = 0;
   this.coy = 0; this.jbuf = 0; this.jumping = false; this.dead = 0; this.fin = false; this.free = 0;
   this.ck = 0; this.want = false; this.ul = false; this.vote = 0; this.atExit = false; this.em = 0;
@@ -260,18 +294,18 @@ function spawnAt(P, W, idx, ck) {
   if (ck > 0) for (const f of W.flags) if (f.idx === ck) { x = f.x; y = f.y; }
   P.x = x + idx * 27; P.y = y - PH;
   for (let i = 0; i < 12 && W.hit(P.x, P.y, PW, PH); i++) P.y -= 8;
-  P.vx = P.vy = 0; P.gr = false; P.gRef = 0; P.saw = 0; P.hRef = 0; P.pu = 0; P.dead = 0; P.free = 0.8; P.jumping = false; P.coy = 0; P.jbuf = 0;
+  P.vx = P.vy = 0; P.gr = false; P.gRef = 0; P.saw = 0; P.hRef = 0; P.pu = 0; P.wk = 0; P.dead = 0; P.free = 0.8; P.jumping = false; P.coy = 0; P.jbuf = 0;
 }
 
 function die(P, why) {
   if (P.dead > 0 || P.fin) return;
-  P.dead = 0.9; P.vx = P.vy = 0; P.gr = false; P.gRef = 0; P.saw = 0; P.hRef = 0; P.pu = 0; P.stat[2]++; P.ev.push(['die', why, P.x + PW / 2, P.y + PH / 2]);
+  P.dead = 0.9; P.vx = P.vy = 0; P.gr = false; P.gRef = 0; P.saw = 0; P.hRef = 0; P.pu = 0; P.wk = 0; P.stat[2]++; P.ev.push(['die', why, P.x + PW / 2, P.y + PH / 2]);
 }
 
 /* 그 자리에 설 수 없는가 (땅이나 다른 물체에 겹침) */
 function stuckAt(P, W, objs, skip) {
   if (W.hit(P.x, P.y, PW, PH)) return true;
-  for (let i = 0; i < objs.length; i++) if (objs[i] !== skip && ov(P, objs[i])) return true;
+  for (let i = 0; i < objs.length; i++) if (objs[i] !== skip && !objs[i].ow && ov(P, objs[i])) return true;
   return false;
 }
 /* 움직이는 물체가 나를 밀어낼 때 */
@@ -289,6 +323,17 @@ function pushOut(P, W, s, objs) {
   else if (s.dx < -0.01) { if ((cxp <= mid ? tryX(-oL) : tryX(oR)) || tryUp()) return; }
   else if (s.dy > 0.01) { if (side()) return; }
   else { if (min(oL, oR) >= oU && tryUp()) return; if (side()) return; tryUp(); }
+}
+/* 떠오르는 별 발판이 발밑을 지나 올라오면 그 위에 실린다 (별이 뜨는 자리에 서 있으면 별이 태우고 올라간다) */
+function scoop(P, W, s, objs) {
+  if (!(s.rise >= 3) || P.vy < 0 || P.saw) return;
+  if (P.x + PW <= s.x + 2 || P.x >= s.x + s.w - 2) return;
+  const by = P.y + PH;
+  if (by > s.y && by <= s.y + s.h - s.dy + 5) {                                          // 발이 발판 두께 안에 들어왔다
+    const oy = P.y; P.y = s.y - PH;
+    if (stuckAt(P, W, objs, s)) { P.y = oy; return; }
+    P.vy = 0; P.gr = true; P.gRef = s.ref; P.gOff = P.x - s.x;
+  }
 }
 /* 다른 사람(허깨비)과 겹쳤을 때: 살살 떼어 놓는다. 벽이나 물체 속으로는 밀리지 않는다 */
 function pushOutGhost(P, W, s, dt, objs, ghosts) {
@@ -354,7 +399,11 @@ function stepPlayer(P, inp, W, GS, dt, env) {
 
   // 2. 나에게 밀고 들어온 물체에서 빠져나온다
   let pre = null;
-  for (let i = 0; i < objs.length; i++) { const s = objs[i]; if (s.ref === P.gRef && !P.saw) continue; if (ov(P, s)) { pushOut(P, W, s, objs); if (ov(P, s)) (pre || (pre = [])).push(s.ref); } }
+  for (let i = 0; i < objs.length; i++) {
+    const s = objs[i]; if (s.ref === P.gRef && !P.saw) continue;
+    if (s.ow) { scoop(P, W, s, objs); continue; }                                          // 별 발판은 밀어내지 않는다
+    if (ov(P, s)) { pushOut(P, W, s, objs); if (ov(P, s)) (pre || (pre = [])).push(s.ref); }
+  }
   const dir = frozen ? 0 : (inp.r ? 1 : 0) - (inp.l ? 1 : 0), mvDir = dir || sign(P.vx);
   for (let i = 0; i < ghosts.length; i++) {
     const s = ghosts[i]; if (s.ref === P.gRef && !P.saw) continue;
@@ -369,13 +418,16 @@ function stepPlayer(P, inp, W, GS, dt, env) {
   if (pre) { block = []; for (const s of objs) if (pre.indexOf(s.ref) < 0) block.push(s); for (const s of ghosts) if (pre.indexOf(s.ref) < 0) block.push(s); }
   else block = ghosts.length ? objs.concat(ghosts) : objs;
 
-  // 3. 좌우
+  // 3. 좌우 (쳇바퀴 위에서는 제자리걸음: 걷는 쪽으로 하늘이 돈다. 내리려면 뛴다)
   P.dir = dir; if (dir) P.face = dir;
   const riders = env.riders | 0; P.riders = riders;
   const ice = P.gr && P.mat === 'I';
+  const wo = P.gr && P.gRef > 0 && !P.saw ? W.byId[P.gRef] : null, onWheel = !!wo && wo.type === 'wheel';
+  P.wk = onWheel ? dir : 0;
+  const mdir = onWheel ? 0 : dir;
   const vmax = MOVE * (riders ? max(0.5, 1 - 0.17 * riders) : 1);
   const acc = P.gr ? (ice ? 380 : 2200) : 1400, dec = P.gr ? (ice ? 150 : 2600) : 300;
-  P.vx = dir ? approach(P.vx, dir * vmax, acc * dt) : approach(P.vx, 0, dec * dt);
+  P.vx = mdir ? approach(P.vx, mdir * vmax, acc * dt) : approach(P.vx, 0, dec * dt);
 
   // 4. 점프
   if (inp.jp && !frozen) P.jbuf = 0.12; else if (P.jbuf > 0) P.jbuf -= dt;
@@ -470,7 +522,7 @@ function stepPlayer(P, inp, W, GS, dt, env) {
   if (P.gr && dir) {
     const probe = { x: P.x + dir * 1.5, y: P.y + 2, w: PW, h: PH - 4 };
     let cur = null;
-    for (let i = 0; i < block.length; i++) if (ov(probe, block[i]) && !ov(P, block[i])) { cur = block[i]; break; }
+    for (let i = 0; i < block.length; i++) if (!block[i].ow && ov(probe, block[i]) && !ov(P, block[i])) { cur = block[i]; break; }
     if (cur) {
       hRef = cur.ref; P.hOff = P.x - cur.x;
       let depth = 0;
@@ -546,7 +598,7 @@ function traceBeam(W, src) {
 function linkOn(W, o) {
   const L = o.link; if (!L || !L.length) return false;
   let any = false, all = true;
-  for (let i = 0; i < L.length; i++) { const s = W.byId[L[i]]; let v = false; if (s) { if (s.type === 'btn') v = !!s.on; else if (s.type === 'pad') v = !!s.ok; else if (s.type === 'exit') v = !!s.open; else if (s.type === 'sensor' || s.type === 'relay') v = !!s.on; } any = any || v; all = all && v; }
+  for (let i = 0; i < L.length; i++) { const s = W.byId[L[i]]; let v = false; if (s) { if (s.type === 'btn') v = !!s.on; else if (s.type === 'pad') v = !!s.ok; else if (s.type === 'exit') v = !!s.open; else if (s.type === 'sensor' || s.type === 'relay' || s.type === 'cond' || s.type === 'wheel') v = !!s.on; } any = any || v; all = all && v; }
   let r = o.mode === 'all' ? all : any;
   if (r && o.nlink) for (const id of o.nlink) { const s = W.byId[id]; if (s && s.on) { r = false; break; } }   // nlink: 이 단추가 눌리면 꺼진다 (합선 · 거꾸로 식히는 판)
   return o.inv ? !r : r;
@@ -569,6 +621,7 @@ function simWorld(W, R, dt) {
   }
   const pl = Object.assign({}, ld);            // 사람 무게만
   for (const b of W.boxes) if (!(b.rs > 0) && b.sup) ld[b.sup] = (ld[b.sup] || 0) + b.wt + (pl[b.id] || 0);
+  if (W.skies.length) simSky(W, R, pl, dt);
 
   for (const o of W.objs) {
     if (o.type === 'lift') {
@@ -677,6 +730,44 @@ function simWorld(W, R, dt) {
   }
 }
 
+/* 하늘 편: 쳇바퀴를 밟는 동안만 하늘이 돈다.
+   쳇바퀴 위에서 걷는 사람을 세어(같은 쪽은 더해지고 반대쪽은 지워진다 = 알짜힘) 그 바퀴가 맡은 숫자(시각·날짜·음력)를 돌린다.
+   아무도 밟고 서 있지 않으면 태엽이 풀려 처음 값으로 되돌아간다. 한 명이라도 서 있으면 버틴다.
+   혼자일 때(ratN 이하)는 놓아도 그대로 있고, 별 발판에 올라타면 시각이 저절로 흐른다 */
+function simSky(W, R, pl, dt) {
+  const n = W.n;
+  for (const w of W.wheels) {
+    if (w.maxN && n > w.maxN) { w.on = 0; w.load = 0; w.net = 0; continue; }
+    let net = 0;
+    for (let i = 0; i < R.length; i++) { const r = R[i]; if (r && r.on && r.gRef === w.id && r.wk) net += r.wk; }
+    w.load = min(7, pl[w.id] || 0); w.net = clamp(net, -7, 7); w.on = w.load >= needOf(w.hold || 1, n) ? 1 : 0;
+  }
+  for (const k of W.skies) {
+    let riding = 0;
+    for (const s of W.stars) if (s.sky === k.id) riding += pl[s.id] || 0;
+    for (const v of SKV) {
+      const c = k.vars && k.vars[v]; if (!c) continue;
+      let turn = 0, held = false;
+      for (const w of W.wheels) {
+        if (w.sky !== k.id || (w.v || 'hr') !== v || (w.maxN && n > w.maxN)) continue;
+        const need = needOf(w.need || 1, n);
+        if (abs(w.net) >= need) turn += sign(w.net) * (w.dir || 1) * (1 + 0.5 * min(2, abs(w.net) - need));   // 여럿이 같은 쪽으로 걸으면 더 빨리 돈다
+        if (w.on) held = true;
+      }
+      if (turn) k[v] = clamp(k[v] + clamp(turn, -2, 2) * c.rate * dt, c.lo, c.hi);
+      else if (v === 'hr' && c.auto && n <= 1 && riding > 0) k[v] = min(c.hi, k[v] + c.auto * dt);
+      else if (!held && n > (c.ratN === undefined ? 1 : c.ratN)) k[v] = approach(k[v], c.home, c.back * dt);
+      else if (c.snap) k[v] = approach(k[v], Math.round(k[v] / c.snap) * c.snap, 0.5 * dt);   // 멈춰 서면 가까운 눈금에 딸깍 맞는다
+    }
+  }
+  for (const q of W.conds) {
+    const k = W.byId[q.sky]; if (!k) continue;
+    let d = k[q.v] - q.val; if (q.mod) d = SKY.mod(d + q.mod / 2, q.mod) - q.mod / 2;
+    q.on = abs(d) <= q.tol ? 1 : 0;
+  }
+  W.placeSky();
+}
+
 function simBox(W, b, dt, pu, riders) {
   const n = W.n;
   if (b.rs > 0) { b.rs -= dt; b.fr = b.fl = 0; if (b.rs <= 0) { b.rs = 0; b.x = b.hx; b.y = b.hy; b.vx = b.vy = 0; b.sup = 0; b.gr = 1; } return; }
@@ -699,7 +790,7 @@ function simBox(W, b, dt, pu, riders) {
   }
   b.vy = min(b.vy + G * dt, 900);
   const S = [];
-  for (const o of W.objs) { if (o === b || !SOLID[o.type]) continue; const r = rectOf(o); if (r) S.push({ x: r.x, y: r.y, w: r.w, h: r.h, ref: o.id }); }
+  for (const o of W.objs) { if (o === b || !SOLID[o.type] || o.type === 'star') continue; const r = rectOf(o); if (r) S.push({ x: r.x, y: r.y, w: r.w, h: r.h, ref: o.id }); }
   if (b.vx && bodyMoveX(W, b, S, b.vx * dt)) b.vx = 0;
   const r = bodyMoveY(W, b, S, b.vy * dt);
   if (r.land) { b.vy = 0; b.gr = 1; b.sup = r.land.ref || 0; } else { b.gr = 0; b.sup = 0; if (r.bump) b.vy = 0; }
@@ -804,7 +895,7 @@ Team.prototype.onPlayer = function (from, p, now) {
   if (p[19]) g.stat = p[19];
   g.rep = rep; g.st.push(rep.t, rep, now);
   // 뛰고 내려앉은 때를 내 시계로 옮긴다 (오는 데 걸린 시간을 빼서, 동시에 뛰었는지를 도착 순서가 아니라 실제 때로 가린다)
-  const fix = g.st.off - this.selfDelay; rep.jSeq = p[21] | 0; rep.jObj = p[22] | 0; rep.ldTc = p[20] ? p[20] + fix : now; rep.jTc = p[23] ? p[23] + fix : now;
+  const fix = g.st.off - this.selfDelay; rep.jSeq = p[21] | 0; rep.jObj = p[22] | 0; rep.ldTc = p[20] ? p[20] + fix : now; rep.jTc = p[23] ? p[23] + fix : now; rep.wk = p[24] | 0;
 };
 Team.prototype.onWorld = function (from, d, now) {
   if (from === this.slot || !d || !d.ts) return;
@@ -844,7 +935,7 @@ Team.prototype.restore = function (s, now) {
 
 Team.prototype.myRep = function () {
   const m = this.me;
-  return { on: !(m.dead > 0) && !m.fin, sr: this.sr(), gRef: m.gRef, gOff: m.saw ? m.sawS : m.gOff, pu: m.pu, ck: m.ck, want: m.want, ul: m.ul, fin: m.fin, dead: m.dead > 0, vote: !!m.vote, ldSeq: m.ldSeq, ldObj: m.ldObj, ldV: m.ldV, ldS: m.ldS, ldTc: m.ldT, jSeq: m.jSeq, jObj: m.jObj, jTc: m.jT };
+  return { on: !(m.dead > 0) && !m.fin, sr: this.sr(), gRef: m.gRef, gOff: m.saw ? m.sawS : m.gOff, pu: m.pu, wk: m.wk, ck: m.ck, want: m.want, ul: m.ul, fin: m.fin, dead: m.dead > 0, vote: !!m.vote, ldSeq: m.ldSeq, ldObj: m.ldObj, ldV: m.ldV, ldS: m.ldS, ldTc: m.ldT, jSeq: m.jSeq, jObj: m.jObj, jTc: m.jT };
 };
 
 Team.prototype.flow = function (dt, now) {
@@ -958,7 +1049,7 @@ Team.prototype.tick = function (inp, dt, now) {
     if (this.selfDelay > 20 && this.hist.length) {                                       // 내 보고도 남들만큼 늦춰서 센다(동시에 뛰기 판정을 공평하게)
       const lim = now - this.selfDelay; let h = null;
       for (let i = this.hist.length - 1; i >= 0; i--) if (this.hist[i].t <= lim) { h = this.hist[i].r; break; }
-      if (h) mine = Object.assign({}, this.live, { on: h.on && this.live.on, gRef: h.gRef, gOff: h.gOff, pu: h.pu, want: h.want, ul: h.ul, ldSeq: h.ldSeq, ldObj: h.ldObj, ldV: h.ldV, ldS: h.ldS });   // 내 보고도 남들만큼 늦춰 센다 (동시에 뛰기 판정을 공평하게)
+      if (h) mine = Object.assign({}, this.live, { on: h.on && this.live.on, gRef: h.gRef, gOff: h.gOff, pu: h.pu, wk: h.wk, want: h.want, ul: h.ul, ldSeq: h.ldSeq, ldObj: h.ldObj, ldV: h.ldV, ldS: h.ldS });   // 내 보고도 남들만큼 늦춰 센다 (동시에 뛰기 판정을 공평하게)
     }
     const RA = R.slice(); RA[this.slot] = mine;
     W.now = now; W.lag = this.selfDelay;
@@ -989,7 +1080,7 @@ Team.prototype.tick = function (inp, dt, now) {
 Team.prototype.packMe = function (now) {
   const m = this.me;
   const fl = (m.gr ? 1 : 0) | (m.face < 0 ? 2 : 0) | (m.dead > 0 ? 4 : 0) | (m.fin ? 8 : 0) | (m.want ? 16 : 0) | (m.ul ? 32 : 0) | (m.vote ? 64 : 0) | (m.dir > 0 ? 128 : m.dir < 0 ? 256 : 0) | (m.atExit ? 512 : 0);
-  return [0, r0(now), this.sr(), r1(m.x), r1(m.y), r0(m.vx), r0(m.vy), fl, m.gRef, r1(m.saw ? m.sawS : m.gOff), m.hRef, r1(m.hOff), m.pu, m.ck, m.ldSeq, m.ldObj, r0(m.ldV), r1(m.ldS), m.em, 0, r0(m.ldT), m.jSeq, m.jObj, r0(m.jT)];
+  return [0, r0(now), this.sr(), r1(m.x), r1(m.y), r0(m.vx), r0(m.vy), fl, m.gRef, r1(m.saw ? m.sawS : m.gOff), m.hRef, r1(m.hOff), m.pu, m.ck, m.ldSeq, m.ldObj, r0(m.ldV), r1(m.ldS), m.em, 0, r0(m.ldT), m.jSeq, m.jObj, r0(m.jT), m.wk];
 };
 Team.prototype.send = function (now) {
   const p = this.packMe(now); let same = !!this.lastP;
@@ -1024,8 +1115,8 @@ Team.prototype.send = function (now) {
 Team.prototype.people = function () {
   const out = [], m = this.me, W = this.W, k = W.key;
   for (const s of this.slots) {
-    if (s === this.slot) { if (!m.fin) out.push({ slot: s, me: true, x: m.x, y: m.y, face: m.face, gr: m.gr, vx: m.vx, vy: m.vy, dir: m.dir, push: !!m.hRef, dead: m.dead > 0, riders: m.riders, land: m.land, key: !!(k && k.hd === s), em: m.em }); }
-    else { const g = this.ghosts[s]; if (!g.vis) continue; const c = g.cur || g.rep; out.push({ slot: s, me: false, x: g.x, y: g.y, face: c.face, gr: !!c.gr, vx: c.vx, vy: c.vy, dir: c.dir, push: !!c.hRef, dead: false, riders: 0, land: 0, key: !!(k && k.hd === s), em: c.em }); }
+    if (s === this.slot) { if (!m.fin) out.push({ slot: s, me: true, x: m.x, y: m.y, face: m.face, gr: m.gr, vx: m.vx, vy: m.vy, dir: m.dir, push: !!m.hRef, dead: m.dead > 0, riders: m.riders, land: m.land, key: !!(k && k.hd === s), em: m.em, wk: m.wk }); }
+    else { const g = this.ghosts[s]; if (!g.vis) continue; const c = g.cur || g.rep; out.push({ slot: s, me: false, x: g.x, y: g.y, face: c.face, gr: !!c.gr, vx: c.vx, vy: c.vy, dir: c.dir, push: !!c.hRef, dead: false, riders: 0, land: 0, key: !!(k && k.hd === s), em: c.em, wk: c.wk | 0 }); }
   }
   return out;
 };
@@ -1059,8 +1150,8 @@ Viewer.prototype.update = function (now) {
 Viewer.prototype.time = function (now) { const TS = this.TS; return TS.ph === PH_PLAY && now - this.last < 3000 ? TS.tm + (now - this.tmAt) : TS.tm; };
 Viewer.prototype.total = function (now) { let s = 0; const TS = this.TS; for (let i = 0; i < TS.cl.length; i++) s += TS.cl[i] || 0; if (TS.ph === PH_READY || TS.ph === PH_PLAY) s += this.time(now); return s; };
 
-const VERSION = 13;                              // 기기끼리 같은 판인지 맞춰 보는 번호 (올릴 때마다 하나씩)
-const YC = { VERSION, T, PW, PH, SAW_TH, G, JUMP_V, MOVE, VIEW_W, VIEW_H, PH_WAIT, PH_READY, PH_PLAY, PH_CLEAR, PH_DONE, SKIP_PEN,
+const VERSION = 14;                              // 기기끼리 같은 판인지 맞춰 보는 번호 (올릴 때마다 하나씩)
+const YC = { VERSION, T, PW, PH, SAW_TH, G, JUMP_V, MOVE, VIEW_W, VIEW_H, PH_WAIT, PH_READY, PH_PLAY, PH_CLEAR, PH_DONE, SKIP_PEN, SKY,
   opt, lseed, clamp, lerp, approach, needOf, launchNeed, linkOn, traceBeam, mirrorFlip, mirrorOn, LB, World, Player, Team, Viewer, Stream, Ghost, stepPlayer, simWorld, sawPoint, rectOf, topOf, spawnAt, raftCap, ridersOn, stages: {}, order: [] };
 if (typeof module !== 'undefined' && module.exports) module.exports = YC; else root.YC = YC;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -20,13 +20,14 @@ Bot.prototype.wait = function* (sec) { for (let i = 0; i < sec * 60; i++) yield;
 Bot.prototype.until = function* (fn, timeout, what) { let t = 0; while (!fn()) { yield; if ((t += 1 / 60) > (timeout || 20) * (this.sim.tmul || 1)) throw new Error('기다리다 시간 초과: ' + (what || fn.toString().slice(0, 80)) + ' (봇 ' + this.i + ', x=' + Math.round(this.cx()) + ')'); } };
 /* 걸어서 x(몸 가운데)까지. 가까워지면 톡톡 끊어 누르고, 막히면 뛰어넘는다. 멈춰 선 뒤에도 벗어나 있으면 다시 맞춘다 */
 Bot.prototype.walkTo = function* (x, tol, timeout, stop) {                   // stop(): 참이 되면 그만둔다 (할 일이 바뀜)
-  tol = tol || 2; let t = 0, k = 0, stuck = 0, lx = this.cx(), hop = -8, crowd = 0, aim = null, gy = 0;
+  tol = tol || 2; let t = 0, k = 0, stuck = 0, lx = this.cx(), hop = -8, crowd = 0, aim = null, gy = 0, offW = false;
   if (!this.me.gr && this.aim && this.sim.t - this.aim.t < 1000) { aim = this.aim.x; gy = this.aim.gy; }   // 판을 넘어 뛰는 중에 할 일이 바뀌었다: 하던 대로 내려앉는다 (공중에서 몸을 돌리면 판 위에 떨어진다)
   for (let pass = 0; pass < 4; pass++) {
     while (Math.abs(this.cx() - x) > tol) {
       if (stop && stop()) { this.stop(); this.inp.j = 0; return; }
       const d = x - this.cx(), near = Math.abs(d) < 16 && this.me.mat !== 'I';
-      const press = !near || (k++ % 3 === 0);
+      if (this.me.gr && this.me.gRef > 0 && hop <= -8) { const w = this.T.W.byId[this.me.gRef]; if (w && w.type === 'wheel') { if (x > w.x && x < w.x + w.w) break; hop = 16; stuck = 0; offW = true; } }   // 쳇바퀴 위에서는 걸어도 제자리걸음이다 (하늘만 돈다): 뛰어서 내려온다 (가려는 곳이 그 쳇바퀴 위면 다 온 것)
+      const press = !near || (offW && hop > 0) || (k++ % 3 === 0);          // 쳇바퀴에서 뛰어내릴 때는 가까워도 끊지 않고 누른다 (그래야 쳇바퀴를 벗어난다)
       this.inp.r = press && d > 0 ? 1 : 0; this.inp.l = press && d < 0 ? 1 : 0;
       if (!near && Math.abs(this.cx() - lx) < 0.3 && this.me.gr) stuck++; else stuck = 0;
       lx = this.cx();

@@ -54,6 +54,9 @@ A.play = function (name, gap) {
     case 'sail': tone('triangle', 392, 523, 0.2, 0.12); break;
     case 'join': tone('triangle', 660, 990, 0.12, 0.14); break;
     case 'ui': tone('square', 700, 700, 0.04, 0.08); break;
+    case 'dusk': [784, 659, 523].forEach((f, i) => tone('sine', f, f, 0.32, 0.16, i * 0.13)); break;                 // 해가 진다
+    case 'dawn': [523, 659, 784, 1047].forEach((f, i) => tone('triangle', f, f, 0.16, 0.14, i * 0.09)); break;      // 해가 뜬다
+    case 'wheel': tone('square', 230, 190, 0.035, 0.05); noise(0.03, 0.04, 800, 2); break;                            // 쳇바퀴가 돈다
   }
 };
 root.YCAudio = A;

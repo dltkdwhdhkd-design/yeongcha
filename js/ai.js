@@ -14,7 +14,7 @@ const live = o => o.me.dead <= 0 && !o.me.fin;
 const isHard = b => !!(b.T.W.def && b.T.W.def.hd);              // 장치가 더 붙은 판 (노말·하드 모두)
 const need = (s, n) => (s.minN && n < s.minN) ? 0 : YC.needOf(s.type === 'pad' ? s.eq : s.need, n);   // 이 장치에 서야 하는 사람 수
 const pri = (a, b) => ((isH(a) ? 1 : 0) - (isH(b) ? 1 : 0)) || (b.i - a.i);            // 일을 맡길 차례
-let curB = null;                                 // 지금 일을 고르는 팀 (머리 위에 선 사람을 아래 사람의 자리로 치기 위해)
+let curB = null, curW = null;                    // 지금 일을 고르는 팀 (머리 위에 선 사람을 아래 사람의 자리로 치기 위해)과 그 판
 const footRef = (o, d) => { if (!o.me.gr) return 0; const r = o.me.gRef; if (r >= 0 || !curB || (d | 0) > 6) return r; const q = curB[-r - 1]; return q ? footRef(q, (d | 0) + 1) : r; };
 const onIt = (o, s) => footRef(o) === s.id;      // 그 장치 위에 섰다 (친구 머리 위에 서서 함께 누르는 것도)
 const okOf = s => s.type === 'pad' ? !!s.ok : !!s.on;
@@ -27,7 +27,7 @@ const hid = o => -(o.i + 1);                     // 그 사람 머리 위에 섰
 /* ═══════════ 할 일 고르기 ═══════════
    decide()가 { k: 이름, go: function*(stop) }을 돌려준다 (null이면 끝). 하는 동안에도 틈틈이 다시 골라 보고, 바뀌면 그만두고 새 일을 한다 */
 function* jobs(b, decide0) {
-  const decide = () => { curB = b.sim.bots; return decide0(); };
+  const decide = () => { curB = b.sim.bots; curW = b.T.W; return decide0(); };
   for (let g = 0; g < 400000; g++) {
     const j = decide(); if (!j) { b.stop(); b.inp.j = 0; return; }
     b.job = j.k;
@@ -900,6 +900,374 @@ scripts.light = function (sim) {
     // C. 높은 선반의 발판 + 저쪽 빛
     avoid(b, []);
     yield* jobs(b, () => shelfRelayJob(b, sim, { c0: 59, tall: isHard(b), sw: b => tag(b, 'lE')[0], far: b => tag(b, 'lF'), open: () => door(2).open > 0.9, x0: d2.x - 4, x1: d2.x + d2.w + 4, goal: X(73) }));
+    while (!(yield* goExit(b))) yield* b.wait(0.5);
+  }));
+};
+
+/* ═══════════════════ 하늘 편 ═══════════════════
+   쳇바퀴: 기둥 밑에서 뛰어 올라서고, 그 위에서 걸으면 하늘이 돈다(오른쪽 = 시간이 흐르는 쪽). 걸어서는 못 내려오므로 뛰어서 내려온다.
+   역할은 그때그때 판을 보고 정한다: 쳇바퀴를 맡을 사람 하나(이미 올라선 사람이 먼저), 나머지는 건넌다. 건너간 사람이 저쪽 쳇바퀴를 맡으면 이쪽에 남은 사람도 건넌다 */
+const SK = YC.SKY, TX = c => c * T, GYP = 13 * T;
+const footObj = (o, type) => { const r = footRef(o); if (r <= 0) return null; const q = (o.T ? o.T.W : curW).byId[r]; return q && q.type === type ? q : null; };   // 브라우저 시험에서는 다른 팀원의 판이 따로 없다: 내 판에서 찾는다
+const starOn = o => footObj(o, 'star'), wheelOn = o => footObj(o, 'wheel');     // 딛고 선 별 발판 · 쳇바퀴
+const onObj = (q, s) => !!q && q.id === s.id;                                   // 같은 장치인가 (노드 시험에서는 봇마다 판이 따로라, 다른 봇이 딛고 선 것은 번호로 견준다)
+const ground = o => o.me.gr && o.feet() > GYP - 3 && !starOn(o);              // 둑(땅) 위에 서 있다
+const deadJ = b => ({ k: 'dead', go: stop => still(b, stop, { k: 'idle' }) });
+/* 남쪽 하늘 방을 건넜다: 서쪽 둑(Wx부터)에 내려섰다. 별이 지는 자리(둑 끝 두 칸) 위에서 뛰고 있는 것은 아직 건너는 중이고, 그 너머에서는 뛰는 중이어도 건넌 것이다 */
+const landed = (o, Wx) => !starOn(o) && ((o.cx() > Wx - 12.5 && (ground(o) || !!wheelOn(o))) || o.cx() > Wx + 56);   // 둑 끝에 걸터선 것도 건넌 것
+const blk = () => !YC.opt.noBlock;                                             // 실제 게임처럼 서로 길을 막는다 (봇끼리의 브라우저 시험). 혼자 연습의 AI 친구는 서로 통과한다
+/* 줄 설 자리의 차례. 혼자 연습(서로 통과)에서는 번호 순. 서로 길을 막을 때는 지금 서 있는 순서대로 선다 (서로 뚫고 지나가려고 뛰어넘다가 별·쳇바퀴에 올라앉지 않게).
+   lineL: 왼쪽으로 늘어서는 줄 (맨 오른쪽 사람이 0번) · lineR: 오른쪽으로 늘어서는 줄 (맨 오른쪽 사람이 끝 번호) */
+const rightOf = (b, who) => who.filter(o => o !== b && (o.cx() > b.cx() || (o.cx() === b.cx() && o.i < b.i))).length;
+const lineL = (b, who) => blk() ? rightOf(b, who) : rk(b);
+const lineR = (b, who, n) => blk() ? Math.max(0, n - 1 - rightOf(b, who)) : rk(b);
+/* 쳇바퀴를 맡을 사람. 서로 길을 막을 때는 이미 올라선 사람, 없으면 가장 가까운 사람이 맡는다 (줄 선 친구들을 뚫고 가지 않게) */
+const holderOf = (w, cand, n) => {
+  if (!blk()) return [...fill([w], cand, n).keys()][0];
+  const on = cand.filter(o => onObj(wheelOn(o), w)).sort(pri); if (on.length) return on[0];
+  return cand.slice().sort((p, q) => (Math.abs(p.cx() - ctr(w)) - Math.abs(q.cx() - ctr(w))) || pri(p, q))[0];
+};
+/* 쳇바퀴에서 뛰어 내려온다: x 쪽으로, 쳇바퀴를 벗어난 자리에 내려앉게 */
+function* offWheel(b, x, stop) {
+  const w = wheelOn(b); let tx = Math.max(b.cx() - 104, Math.min(b.cx() + 104, x));
+  if (w && tx > w.x - 18 && tx < w.x + w.w + 18) tx = x < ctr(w) ? w.x - 20 : w.x + w.w + 20;
+  yield* b.jump(tx, 5, stop);
+}
+/* 걸어간다 (쳇바퀴 위에 있으면 먼저 뛰어 내려온다) */
+function* skyGo(b, x, stop, tol) { if (wheelOn(b)) { yield* offWheel(b, x, stop); return; } yield* goto(b, x, stop, tol); }
+const skyGoJ = (b, k, x, tol) => ({ k: k, go: stop => skyGo(b, x, stop, tol || 10) });
+const skyIdleJ = (b, k, x) => ({ k: k, go: stop => wheelOn(b) ? offWheel(b, x, stop) : idle(b, x, stop) });
+/* 쳇바퀴에 올라선다: 바로 밑에서 뛴다 (어쩌다 그 위에 내려앉았으면 그것으로 됐다) */
+function* mount(b, w, stop) {
+  const x = ctr(w) + ((b.i % 3) - 1) * 20, st = () => wheelOn(b) === w || (stop ? stop() : false);
+  if (b.tell) { if (Math.abs(b.cx() - ctr(w)) > 44 || !b.me.gr) yield* b.walkTo(ctr(w), 30, 30, st); else yield* b.jump(ctr(w), 30, st); return; }
+  if (b.me.gr && b.me.gRef < 0) { yield* offHead(b, b.cx() < x ? 1 : -1, st); return; }
+  if (!b.me.gr) { b.stop(); for (let t = 0; t < 90 && !b.me.gr; t++) yield; return; }                 // 떨어지는 중이면 내려앉은 뒤에
+  const m = blk() ? -26 : 10, in0 = blk() ? 30 : 16;                   // 서로 길을 막을 때는 쳇바퀴 옆에서도 바로 뛰어오른다 (밑에 줄 선 친구에게 막혀 못 들어간다). 끝에 걸터서면 별에서 내려오는 친구를 막으므로 안쪽으로
+  if (b.cx() > w.x + m && b.cx() < w.x + w.w - m && b.feet() > w.y + 20) { yield* b.jump(Math.max(w.x + in0, Math.min(w.x + w.w - in0, b.cx())), 6, st); return; }   // 쳇바퀴 밑이면 그 자리에서 바로 뛴다
+  yield* b.walkTo(x, 5, 30, st);
+}
+/* 쳇바퀴 w 위에서 걸어 하늘의 시각을 target에 맞추고, 맞으면 그대로 서서 버틴다.
+   통신이 늦으면 내 걸음이 하늘에 닿고 그 모습이 돌아오기까지 시간이 걸리므로, 가까워지면 필요한 만큼만 톡톡 걷고 기다린다 */
+function* turnTo(b, w, target, stop, tol) {
+  const k = b.T.W.byId[w.sky], v = w.v || 'hr'; tol = tol || 0.15;
+  if (!(wheelOn(b) === w)) { yield* mount(b, w, stop); return; }
+  if (blk() && !b.tell && b.me.gRef > 0 && (b.cx() < w.x + 22 || b.cx() > w.x + w.w - 22)) { yield* b.jump(Math.max(w.x + 36, Math.min(w.x + w.w - 36, b.cx())), 4, stop); return; }   // 서로 길을 막을 때: 끝에 걸터서면 별에서 내려오는 친구를 막는다. 안쪽으로 옮겨 선다
+  const d = target - k[v];
+  if (Math.abs(d) <= tol) { yield* still(b, stop, { k: 'wait' }); return; }
+  const sg = d > 0 ? 1 : -1, dir = sg * (w.dir || 1), rate = k.vars[v].rate;
+  if (b.tell) { b.tell({ k: 'turn', dir: dir }); for (let t = 0; t < 12; t++) { yield; if (stop && stop()) return; } return; }
+  const lag = 0.1 + (b.sim.delay || 0) * 0.0025 + (b.sim.lag || 0);
+  if (Math.abs(d) > 0.7 + lag * rate * 2) {
+    const short = lag * rate * 1.5 + 0.25;
+    for (let t = 0; t < 3600 && (target - k[v]) * sg > short; t++) { b.inp.r = dir > 0 ? 1 : 0; b.inp.l = dir < 0 ? 1 : 0; yield; if (stop && stop()) break; }
+  } else {
+    const t = Math.max(2, Math.round(Math.abs(d) / rate * 60));
+    for (let i = 0; i < t; i++) { b.inp.r = dir > 0 ? 1 : 0; b.inp.l = dir < 0 ? 1 : 0; yield; }
+  }
+  b.stop();
+  for (let i = 0; i < (lag * 2 + 0.12) * 60; i++) { yield; if (stop && stop()) return; }
+}
+const turnJ = (b, w, t, tol) => ({ k: 'turn' + w.id + ':' + t, go: stop => turnTo(b, w, t, stop, tol) });
+/* 별 발판에 올라탄다: 그 밑 땅에서 뛰어오른다. 막 떠오르는 발판은 그 자리에 서 있으면 태우고 올라간다. lim: 설 수 있는 땅의 범위.
+   AI는 발판 오른쪽 끝에 선다: 사람은 친구 발밑에서는 뛰어 올라올 수 없으므로(머리를 받는다) 왼쪽을 비워 두고, 사람에게는 그 왼쪽을 가리킨다 */
+function* board(b, s, stop, lim, side) {                                 // side: 서로 길을 막을 때(실제 게임) 발판 위에 나란히 설 자리 (0 오른쪽, 1 왼쪽)
+  const G = x => lim ? Math.max(lim[0] + 14, Math.min(lim[1] - 14, x)) : x, tight = side !== undefined;
+  let tx = b.tell || side === 1 ? s.x + 15 : s.x + s.w - 13;
+  if (starOn(b) === s) { yield* still(b, stop, { k: 'wait' }); return; }
+  if (tight) {                                                             // 먼저 탄 친구 발밑에서는 뛰어 올라설 수 없다 (머리를 받는다): 발판의 빈 자리 밑에서 뛴다
+    const R = b.sim.bots.filter(o => o !== b && live(o) && onObj(starOn(o), s)), ok = x => R.every(o => Math.abs(o.cx() - x) > 27.5 && Math.abs(o.cx() - G(x)) > 27.5);
+    let best = null;
+    for (let x = s.x - 2; x <= s.x + s.w + 2; x++) if (ok(x) && (best === null || Math.abs(x - tx) < Math.abs(best - tx))) best = x;
+    if (best === null) { yield* still(b, stop, { k: 'wait' }); return; }
+    tx = best;
+  }
+  const gx = G(tx);
+  if (wheelOn(b)) { yield* offWheel(b, gx, stop); return; }
+  if (b.me.gr && b.me.gRef < 0) { yield* offHead(b, b.cx() < gx ? 1 : -1, stop); return; }
+  if (Math.abs(b.cx() - gx) > (b.tell ? 16 : tight ? 2.5 : 10) || !b.me.gr) { yield* b.walkTo(gx, tight ? 2 : 5, 30, stop); return; }
+  const up = b.feet() - s.y;
+  if (s.vis && up > 4 && up < 76) { yield* b.jump(tx, tight ? 2 : 5, stop); for (let t = 0; t < 8; t++) yield; return; }
+  yield* still(b, stop, { k: 'wait' });
+}
+
+/* 별 다리 건너기 (남쪽 하늘 방, 발판이 하늘 띠를 따라 죽 놓여 있을 때): 동쪽 끝에서 발판을 하나씩 밟아 올라 꼭대기를 넘고 서쪽으로 내려간다. 한 번에 한 걸음 */
+function* crossBridge(b, k, cx, stop) {
+  const E = cx - 256, Wx = cx + 256;
+  if (wheelOn(b)) { yield* offWheel(b, E - 30, stop); return; }
+  { const h0 = k.hr; b.stop(); yield; yield; if (Math.abs(k.hr - h0) > 0.004) { if (b.tell) b.tell({ k: 'wait' }); for (let t = 0; t < 8; t++) yield; return; } }   // 하늘이 도는 동안에는 발을 떼지 않는다 (발판이 움직인다)
+  const P = b.T.W.stars.filter(s => s.sky === k.id && s.vis).map(s => ({ s: s, H: SK.hourAngle(s.lon, k.day, k.hr) })).sort((p, q) => p.H - q.H);
+  const cur = starOn(b);
+  if (!cur) {
+    if (!b.me.gr) { for (let t = 0; t < 6; t++) yield; return; }
+    if (b.me.gRef < 0) { yield* offHead(b, 1, stop); return; }
+    if (b.cx() > Wx - 6) return;
+    const p = P.find(q => q.H > -89.5 && q.H < -60 && b.feet() - q.s.y > 5 && b.feet() - q.s.y < 72);     // 땅에서 뛰어오를 수 있는 가장 낮은 발판
+    if (!p) { yield* still(b, stop, { k: 'idle' }); return; }
+    const gx = Math.min(E - 14, ctr(p.s));
+    if (Math.abs(b.cx() - gx) > 8) { yield* b.walkTo(gx, 5, 20, stop); return; }
+    yield* b.jump(ctr(p.s), 5, stop); return;
+  }
+  const i = P.findIndex(q => q.s === cur), nx = i >= 0 ? P[i + 1] : null;
+  if (i < 0) { if (cur.sky !== k.id) yield* b.walkTo(cur.x + cur.w + 22, 6, 6, stop); else for (let t = 0; t < 6; t++) yield; return; }   // 앞방의 별 위에 남았다: 걸어 내려온다
+  if (P[i].H > 52 || !nx || nx.H - P[i].H > 14) { yield* b.walkTo(Math.max(Wx + 44, cur.x + cur.w + 22), 6, 20, stop); return; }       // 서쪽 둑 위까지 왔다: 걸어 내려선다
+  if (nx.s.y < cur.y - 5) { yield* b.jump(ctr(nx.s), 5, stop); return; }                                  // 다음 발판이 더 높다: 뛰어오른다
+  yield* b.walkTo(Math.max(ctr(nx.s), cur.x + cur.w + 18), 4, 10, stop);                                  // 같거나 낮다: 걸어 건너간다 (지금 발판에서 완전히 벗어나야 내려선다)
+}
+
+/* 방을 다 건넌 뒤: 아직 깃발을 못 밟은 사람은 깃발로, 밟은 사람은 깃발 너머에서 기다린다 (깃발 없이 다음 방에서 빠지면 맨 처음으로 돌아가 버린다) */
+const gatherX = (b, f, o) => f.x + (o ? o[0] : 44) + lineR(b, b.sim.bots.filter(live), b.sim.n) * (o ? o[1] : 28);                       // o: [첫 자리, 간격] (깃발 바로 뒤가 바다인 방은 촘촘히 선다)
+const gatherJob = (b, B, f, o) => B.every(q => q.me.fin || q.me.ck >= f.idx) ? null : b.me.ck >= f.idx ? skyIdleJ(b, 'gw', gatherX(b, f, o)) : skyGoJ(b, 'flag', f.x + 12, 5);
+/* 뒤에 혼자 남았다 (깃발 없이 빠져 앞방으로 돌아갔다): 혼자 연습에서는 다 같이 처음부터 */
+const behind = (b, sim, sh, x0) => stuckFor(sim, sh, 'behind' + b.i, live(b) && b.cx() < x0 - 160, 5000, '뒤에 혼자 남았다 (처음부터)');
+
+/* ───────── 11. 해야 져라 ───────── */
+scripts.dusk = function (sim) {
+  const B = sim.bots, n = sim.n, sh = share(sim, 'dusk');
+  B.forEach(b => b.play(function* (b) {
+    yield* start(b);
+    const sky = i => b.T.W.skies[i], wh = i => b.T.W.wheels[i], flag = () => b.T.W.flags[0];     // 쳇바퀴: 0·1 = A방 이쪽·저쪽, 2 = B방 이쪽, 3 = B방 혼자 연습용, 4 = B방 문 너머
+    const NIGHT = 21, DAY = 17.4, isNight = k => SK.night(k.hr) >= 1 && k.hr > 19.2 && k.hr < 29;
+    const keepJ = { k: 'keep', go: stop => still(b, stop, { k: 'wait' }) };
+    // A. 밤으로 돌려 별 다리를 놓는다. 한 명이 쳇바퀴에서 버티고, 건너간 사람이 저쪽 쳇바퀴에 올라서면 그 사람도 건넌다
+    const cxA = TX(19), EA = cxA - 256, WA = cxA + 256;
+    yield* jobs(b, () => {
+      const k = sky(0), near = wh(0), far = wh(1);
+      const east = o => o.cx() < EA + 13 && !starOn(o), west = o => landed(o, WA);
+      const left = B.filter(o => !o.me.fin && !(live(o) && west(o)) && !(o.me.dead > 0 && o.me.ck >= flag().idx));
+      if (!left.length) return gatherJob(b, B, flag());
+      if (b.me.dead > 0) return deadJ(b);
+      const crossJ = { k: 'cross', go: stop => crossBridge(b, k, cxA, stop) }, night = isNight(k);
+      if (n === 1) return starOn(b) || night ? crossJ : turnJ(b, near, NIGHT);
+      const westL = B.filter(o => live(o) && west(o)), nearH = holderOf(near, B.filter(o => live(o) && east(o)), n);
+      if (west(b)) return holderOf(far, westL, n) === b ? turnJ(b, far, NIGHT) : skyIdleJ(b, 'ww', gatherX(b, flag()));
+      if (nearH === b) { if (!westL.length) return turnJ(b, near, NIGHT); if (wheelOn(b) === near && !far.on) return keepJ; }   // 저쪽에서 받아 줄 때까지 버틴다
+      if (starOn(b) || (night && (westL.length ? far : near).on)) return crossJ;
+      return skyIdleJ(b, 'dock', EA - 40 - lineL(b, B.filter(o => live(o) && east(o) && o !== nearH)) * 28);
+    });
+    // B. 해 문: 밤에 건너고, 낮으로 돌려 문을 지난다
+    const cxB = TX(52), EB = cxB - 256, WB = cxB + 256;
+    yield* jobs(b, () => {
+      const k = sky(1), near = wh(2), solo = wh(3), far = wh(4), door = b.obj('door', 0), DX = door.x;
+      const east = o => o.cx() < EB + 13 && !starOn(o);
+      const land = o => o.cx() <= DX + door.w - 4 && landed(o, WB);                    // 바다를 건너 문 앞(문턱까지)에 왔다
+      const past = o => o.cx() > DX + door.w - 4;
+      const left = B.filter(o => !o.me.fin && !(live(o) && past(o)));
+      if (!left.length) return null;
+      if (b.me.dead > 0) return deadJ(b);
+      behind(b, sim, sh, flag().x);
+      const night = isNight(k), open = door.open > 0.9, crossJ = { k: 'cross', go: stop => crossBridge(b, k, cxB, stop) };
+      const nearH = n === 1 ? null : holderOf(near, B.filter(o => live(o) && east(o)), n);
+      const thruJ = skyGoJ(b, 'thru', DX + 96, 12), dockJ = skyIdleJ(b, 'dock', EB - 40 - lineL(b, B.filter(o => live(o) && east(o) && o !== nearH)) * 28);
+      if (past(b)) {
+        const wet = left.filter(o => !(live(o) && land(o)));           // 아직 바다를 못 건넌 사람이 있으면 밤으로, 다 건넜으면 낮으로 돌려 문을 열어 준다
+        if (n > 1 && holderOf(far, B.filter(o => live(o) && past(o)), n) === b) return turnJ(b, far, wet.length ? NIGHT : DAY);
+        return skyIdleJ(b, 'pw', DX + 236 + lineR(b, B.filter(o => live(o) && past(o)), n) * 28);
+      }
+      if (land(b)) {
+        if (open) return thruJ;
+        if (n === 1) return turnJ(b, solo, DAY);
+        // 별이 지는 자리(둑 끝)까지 물러나지 않게 촘촘히 선다. 서로 길을 막을 때는 문 바로 앞부터, 온 순서대로 붙어 선다
+        return skyIdleJ(b, 'lw', blk() ? DX - 14 - rightOf(b, B.filter(o => live(o) && land(o))) * 25 : DX - 34 - rk(b) * 19);
+      }
+      if (n === 1) return starOn(b) || night ? crossJ : turnJ(b, near, NIGHT);
+      if (B.some(o => live(o) && past(o))) {                             // 문 너머 쳇바퀴가 맡는다
+        if (nearH === b && wheelOn(b) === near && !far.on) return keepJ;
+        return starOn(b) || (night && far.on) ? crossJ : dockJ;
+      }
+      if (nearH === b) {
+        const others = left.filter(o => o !== b);
+        return turnJ(b, near, others.length && others.every(o => live(o) && land(o)) ? DAY : NIGHT);
+      }
+      return starOn(b) || (night && near.on) ? crossJ : dockJ;
+    });
+    while (!(yield* goExit(b))) yield* b.wait(0.5);
+  }));
+};
+
+/* 별 타고 건너기 (그때그때 역할): 쳇바퀴를 돌리는 사람 하나, 나머지는 별 발판에 탄다. 다 건너가면 건너간 사람이 저쪽 쳇바퀴로 마지막 사람을 태워 온다.
+   c: { k(): 하늘, near(), far(): 쳇바퀴, east(o), west(o): 이쪽·저쪽 땅에 섰다, rides(): 지금 올라탈 수 있는 발판(좋은 것부터), lim: 타는 곳 땅의 범위, dockX, tBoard, tGo: 태울 때·내려 줄 때의 시각,
+        off(o, s): 내릴 때가 됐다, offX, wx(b): 건넌 뒤 기다릴 곳, hold(pend): 가는 길에 멈춰 있을 시각 (없으면 null), extra(b): 따로 할 일이 있으면 그 일,
+        farOk(o): 저쪽 쳇바퀴에 갈 수 있는 자리에 있다, ck(): 이 방 너머 깃발의 번호 (그 깃발을 밟고 빠진 사람은 건넌 것으로 친다),
+        cap(): 서로 길을 막을 때 한 번에 태울 사람 수 (기본 2), stray(o): 엉뚱한 별에 실려 곧 내려올 사람 (가는 중으로 치지 않는다) }
+   혼자 연습에서는 AI끼리 서로 통과하지만, 브라우저 시험의 봇은 실제 게임처럼 서로 길을 막는다(blk). 그때는 줄을 선 순서대로 한 명씩 타고, 먼저 탄 사람이 발판 끝으로 비켜 주고,
+   쳇바퀴는 가장 가까운 사람이 맡는다 (서로 뚫고 지나가려다 뛰어넘어 엉뚱한 별·쳇바퀴에 올라앉지 않게) */
+function ferryJob(b, sim, c) {
+  const B = sim.bots, n = sim.n, k = c.k(), near = c.near(), far = c.far();
+  const west = o => (live(o) && c.west(o)) || (!!c.ck && o.me.dead > 0 && o.me.ck >= c.ck());    // 이 방 너머 깃발을 밟고 빠진 사람은 깃발에서 다시 나온다: 건넌 것으로 친다
+  const left = B.filter(o => !o.me.fin && !west(o));
+  if (!left.length) return null;
+  if (b.me.dead > 0) return deadJ(b);
+  const ex = c.extra ? c.extra(b) : null; if (ex) return ex;
+  const s = starOn(b), P = c.rides();
+  const rideJ = () => c.off(b, s) ? { k: 'off', go: stop => goto(b, Math.max(c.offX, s.x + s.w + 22), stop, 6) } : { k: 'ride', go: stop => still(b, stop, { k: 'wait' }) };   // 내릴 때는 발판 끝을 완전히 벗어난다
+  // 실제 게임처럼 서로 길을 막을 때는(봇끼리의 브라우저 시험) 발판 하나에 둘씩만 나눠 태운다. 줄은 별이 뜨는 자리에서 떨어져 선다 (엉뚱한 별에 실리지 않게)
+  const stray = o => !!c.stray && c.stray(o);                           // 엉뚱한 별에 실려 곧 내려올 사람: 가는 중으로 치지 않는다
+  const cap = !blk() ? 99 : c.cap ? c.cap() : 2, moving = left.filter(o => live(o) && !c.east(o) && !stray(o)).length;
+  // 타고 가는 사람이 있는 동안은 이쪽 쳇바퀴를 놓지 않는다 (놓으면 하늘이 되감겨 타고 가던 사람이 되돌아온다)
+  const westL = B.filter(o => live(o) && c.west(o)), transit = left.some(o => live(o) && !c.east(o));
+  const useFar = westL.length > 0 && !(wheelOn(b) === near && transit && !far.on), w = useFar ? far : near;   // 이쪽 쳇바퀴에 선 사람은 저쪽에서 받아 줄 때까지 버틴다 (건너간 사람은 내리는 대로 저쪽 쳇바퀴를 맡는다)
+  const farC = westL.filter(o => !c.farOk || c.farOk(o));                // 저쪽 쳇바퀴를 맡을 수 있는 사람 (없으면 건너간 사람 아무나: 돌아와서 맡는다)
+  const holder = n === 1 ? null : holderOf(w, useFar ? (farC.length ? farC : westL) : B.filter(o => live(o) && c.east(o)), n);
+  // 줄: 혼자 연습(서로 통과)에서는 번호 순. 서로 길을 막을 때는 타는 곳에 가까운 순 (서로 뚫고 지나가지 않게. 쳇바퀴를 맡지 않게 된 사람도 줄 끝에 선다)
+  const queue = blk() ? B.filter(o => live(o) && c.east(o) && !starOn(o) && o !== holder).sort((p, q) => (q.cx() - p.cx()) || (p.i - q.i))
+    : B.filter(o => live(o) && c.east(o) && !wheelOn(o) && !starOn(o)).sort((p, q) => p.i - q.i), turn = queue.indexOf(b);
+  const waitJ = () => skyIdleJ(b, 'dock', c.dockX - 44 - (blk() ? Math.max(0, turn) : rk(b)) * 28);
+  const boardJ = () => P.length && (blk() ? turn === 0 && moving < cap : true) ? { k: 'board' + P[0].id, go: stop => board(b, P[0], stop, c.lim, blk() ? moving % 2 : undefined) } : waitJ();   // 서로 길을 막을 때는 줄 맨 앞부터 한 명씩 탄다
+  if (n === 1) {
+    if (s) return rideJ();
+    if (!c.east(b)) return { k: 'air', go: stop => still(b, stop, { k: 'idle' }) };
+    return P.length && Math.abs(k.hr - c.tBoard) < 0.5 ? boardJ() : turnJ(b, near, c.tBoard, c.tol);
+  }
+  if (holder === b) {
+    const pend = left.filter(o => o !== b), riding = pend.filter(o => live(o) && !c.east(o) && !stray(o)), waiting = pend.length - riding.length;   // 가는 중: 별 위에 있거나, 가는 길에 잠깐 내려 있거나, 뛰는 중
+    let t;
+    if (!pend.length) return { k: 'keep', go: stop => still(b, stop, { k: 'wait' }) };
+    if (waiting && riding.length < cap && !(riding.length && k.hr > c.tBoard + 1)) t = c.tBoard;   // 다 탈 때까지 별이 떠오르는 때에 세워 둔다 (이미 떠났으면 탄 사람부터 건네고 돌아온다)
+    else t = (c.hold && c.hold(pend)) || c.tGo;
+    return turnJ(b, w, t, c.tol);
+  }
+  if (c.west(b)) return skyIdleJ(b, 'ww', c.wx(b, westL));
+  if (s && s.sky !== k.id) return { k: 'offstar', go: stop => goto(b, ctr(s) > k.cx ? s.x - 18 : s.x + s.w + 18, stop, 4) };   // 옆방의 별에 올라앉았다 (친구를 뛰어넘다가): 걸어 내려온다
+  if (s && blk() && !b.tell && P.indexOf(s) >= 0 && Math.abs(k.hr - c.tBoard) < 0.4 && !B.some(o => o !== b && live(o) && onObj(starOn(o), s) && o.cx() > b.cx())) {
+    const tx = s.x + s.w - 13; if (Math.abs(b.cx() - tx) > 3) return { k: 'shift', go: stop => b.walkTo(tx, 2, 6, stop) };       // 서로 길을 막을 때: 먼저 탄 사람은 발판 오른쪽 끝으로 가 다음 사람 자리를 비워 준다
+  }
+  if (s) return rideJ();
+  if (b.me.gr && b.me.gRef < 0) return { k: 'offhead', go: stop => offHead(b, 1, stop) };          // 별 위가 아닌 데서 친구 머리에 얹혀 있다: 내려온다 (밑의 친구가 뛰지 못한다)
+  if (!c.east(b)) return { k: 'air', go: stop => still(b, stop, { k: 'idle' }) };
+  return boardJ();
+}
+
+/* ───────── 12. 별 타고 건너 ───────── */
+scripts.ride = function (sim) {
+  const B = sim.bots, n = sim.n, sh = share(sim, 'ride');
+  B.forEach(b => b.play(function* (b) {
+    yield* start(b);
+    const W0 = b.T.W, sky = i => b.T.W.skies[i], wh = i => b.T.W.wheels[i], key = () => b.obj('key'), flag = () => b.T.W.flags[0];
+    const A = W0.skies[0].cons[0];                                     // 해 질 때 뜨는 별자리: 이것을 타야 밤새 서쪽 끝까지 간다
+    const TB = 18.35, TG = 30.2;                                       // 태울 때: 해 진 바로 뒤 / 내려 줄 때: 해 뜬 뒤 (별이 서쪽 둑 끝에 내려 주고, 날이 밝으면 남은 사람도 내려선다)
+    const room = (ki, cx, wn, wf, more) => {
+      const k = () => sky(ki), E = cx - 256, Wx = cx + 256;
+      const mine = () => b.T.W.stars.filter(s => s.sky === k().id && s.con === A);
+      return Object.assign({ k: k, near: () => wh(wn), far: () => wh(wf), tBoard: TB, tGo: TG, lim: [E - 70, E], dockX: E - 12, offX: Wx + 46, wx: (b, who) => Wx + 190 + lineR(b, who, n) * 28,
+        east: o => o.cx() < E + 13 && !starOn(o), west: o => landed(o, Wx),
+        rides: () => mine().filter(s => s.vis && ctr(s) < cx - 220 && GYP - s.y > -10 && GYP - s.y < 74).sort((p, q) => q.y - p.y),
+        off: (o, s) => !!s && ctr(s) > cx + 220 && s.y > GYP - 30, mine: mine,
+        stray: o => { const q = starOn(o); return !o.tell && !!q && q.sky === k().id && strayOn(q, cx); } }, more);
+    };
+    // AI는 올라탄 뒤 한 칸씩 앞 발판으로 옮겨 가, 막 뜨는 발판을 다음 사람에게 비워 준다 (사람은 친구 발밑에서는 뛰어 올라올 수 없다)
+    const strayOn = (s, cxr) => s.con !== A && s.y > GYP - 130 && ctr(s) < cxr - 190;
+    const upLead = (b, c) => {
+      const s = starOn(b), k = c.k(); if (b.tell || !s || s.sky !== k.id) return null;
+      const M = b.T.W.stars.filter(q => q.sky === k.id && q.vis).sort((p, q) => SK.mod(p.lon - s.lon + 180, 360) - SK.mod(q.lon - s.lon + 180, 360)), at = M.indexOf(s);   // 앞(서쪽)에 있는 발판부터
+      const nx = at > 0 ? M[at - 1] : null, cxr = k.cx;
+      if (strayOn(s, cxr)) return gotoJ(b, 'getoff', Math.min(cxr - 256 - 40, s.x - 18), 4);                         // 엉뚱한 별자리에 실렸다 (아직 낮다): 둑으로 내려선다 (발판을 완전히 벗어난다)
+      if (!nx || SK.mod(s.lon - nx.lon, 360) > 14) return null;                                                      // 바로 앞 발판과 이어져 있을 때만
+      if (s.con === A && (nx.con !== A || !YC.opt.noBlock)) return null;                                             // 해 질 때 뜨는 별자리의 맨 앞 발판까지 왔다 (서로 길을 막을 때는 탄 자리에 그대로 있는다)
+      if (nx.y < s.y - 5) return s.y - nx.y < 72 && Math.abs(ctr(nx) - b.cx()) < 64 ? { k: 'uplead' + nx.id, go: stop => b.jump(ctr(nx) + ((b.i % 3) - 1) * 9, 5, stop) } : null;
+      return s.con === A ? null : { k: 'fwd' + nx.id, go: stop => b.walkTo(Math.max(ctr(nx), s.x + s.w + 18), 4, 10, stop) };   // 뒤따르는 별자리에 탔으면 앞 별자리로 건너간다
+    };
+    // A. 해 질 때 뜨는 별자리를 타고 밤새 서쪽 끝까지
+    const cA = room(0, TX(19), 0, 1, { ck: () => flag().idx, wx: b => gatherX(b, flag()), extra: b => upLead(b, cA) });
+    yield* jobs(b, () => ferryJob(b, sim, cA) || gatherJob(b, B, flag()));
+    // B. 가는 길에 남중 바위에 내려 열쇠를 줍고 다시 탄다
+    const cx = TX(52), TOP = 23.0, IY = 6 * T;                          // TOP: 맨 앞 발판의 앞 끝이 바위 한가운데에 오는 시각
+    const isle = o => o.me.gr && Math.abs(o.feet() - IY) < 3 && Math.abs(o.cx() - cx) < 76;
+    const free = () => { const q = key(); return !q.used && q.hd < 0; };
+    const onA = o => { const q = starOn(o); return !!q && q.sky === sky(1).id && q.con === A; };
+    const cB = room(1, cx, 2, 3, {
+      cap: () => free() ? 1 : 2,                                         // 서로 길을 막을 때: 열쇠를 주울 사람은 혼자 태워 보낸다 (바위에서 다시 뛰어 탈 때 친구 발밑에 걸리지 않게)
+      hold: pend => pend.some(o => live(o) && (isle(o) || (free() && onA(o)))) ? TOP : null,              // 열쇠를 주울 사람이 타고 있으면(또는 누가 바위에 내려 있으면) 꼭대기에서 멈춰 준다
+      extra: b => {
+        behind(b, sim, sh, flag().x);
+        const k = sky(1), s = starOn(b), on = isle(b);
+        if (!s && !on) return null;
+        const cand = B.filter(o => live(o) && !o.me.fin && (onA(o) || isle(o))).sort((p, q) => ((isle(q) ? 1 : 0) - (isle(p) ? 1 : 0)) || (blk() ? q.cx() - p.cx() : 0) || pri(p, q));   // 열쇠는 바위에 내려 있는 사람이, 없으면 해 질 때 뜨는 별자리에 탄 사람(AI 먼저)이 줍는다. 서로 길을 막을 때는 맨 앞에 탄 사람이 (앞사람을 뚫고 갈 수 없다)
+        const grab = free() && cand[0] === b;
+        if (on) {
+          if (grab) return gotoJ(b, 'kget', cx, 5);
+          // 열쇠를 주웠다(또는 줍는 사람이 따로 있다): 머리 위를 지나는 발판 밑으로 가서 뛰어 다시 탄다
+          let best = null;
+          const tight = blk(), over = tight ? B.filter(o => o !== b && live(o) && starOn(o)) : [];     // 서로 길을 막을 때: 타고 있는 친구 발밑에서는 뛰어 올라설 수 없다
+          for (const q of b.T.W.stars) {
+            if (q.sky !== k.id || !q.vis || IY - q.y < 8 || IY - q.y > 76) continue;
+            const lo = Math.max(q.x + (b.tell ? 16 : tight ? 2 : 12), cx - 52), hi = Math.min(q.x + q.w - (b.tell ? 24 : tight ? 2 : 12), cx + 52); if (lo > hi) continue;
+            if (!tight) { const tx = Math.max(lo, Math.min(hi, b.cx())); if (best === null || Math.abs(tx - b.cx()) < Math.abs(best - b.cx())) best = tx; continue; }
+            for (let x = Math.ceil(lo); x <= hi; x++) if (over.every(o => Math.abs(o.cx() - x) > 27) && (best === null || Math.abs(x - b.cx()) < Math.abs(best - b.cx()))) best = x;
+          }
+          if (best === null) return { k: 'iwait', go: stop => still(b, stop, { k: 'idle' }) };
+          return Math.abs(best - b.cx()) <= (b.tell ? 12 : tight ? 2.5 : 6) ? { k: 'reboard', go: stop => b.jump(best, tight ? 2 : 4, stop) } : gotoJ(b, 'under', best, tight ? 2 : 4);
+        }
+        if (!grab || s.sky !== k.id) return upLead(b, cB);
+        // 열쇠를 주울 사람: 맨 앞 발판의 앞 끝으로 가 있다가, 그 끝이 바위 위에 오면 내려선다
+        const M = cB.mine().sort((p, q) => p.lon - q.lon), lead = M[0], xe = lead.x + lead.w, at = M.indexOf(s);
+        if (xe > cx + 44) return null;                                   // 이미 지나쳤다: 그냥 타고 간다 (다음에 다시)
+        if (at > 0) {                                                    // 앞 발판으로 한 칸씩 옮겨 간다 (더 높으면 뛰고, 같거나 낮으면 걸어서)
+          const nx = M[at - 1];
+          return nx.y < s.y - 5 ? { k: 'jlead' + at, go: stop => b.jump(ctr(nx), 5, stop) } : { k: 'wlead' + at, go: stop => b.walkTo(Math.max(ctr(nx), s.x + s.w + 18), 4, 10, stop) };
+        }
+        if (at < 0) return null;
+        if (b.cx() < xe - 22) return { k: 'tolead', go: stop => b.walkTo(xe - 13, 5, 10, stop) };
+        if (xe > cx - 12 && xe < cx + 24 && lead.y < IY - 8) return { k: 'kdrop', go: function* (stop) {   // 발판 앞 끝으로 걸어 나가 떨어지고, 바위 위에 내려앉게 공중에서 맞춘다
+          if (b.tell) { yield* b.walkTo(cx + 48, 6, 6, stop); return; }
+          for (let t = 0; t < 90 && starOn(b); t++) { b.inp.r = 1; b.inp.l = 0; yield; }
+          const tx = Math.max(cx + 14, Math.min(cx + 48, b.cx() + 6));
+          for (let t = 0; t < 60 && !b.me.gr; t++) { b.steer(tx, IY); yield; }
+          b.stop();
+        } };
+        return { k: 'kready', go: stop => still(b, stop, { k: 'wait' }) };
+      }
+    });
+    yield* jobs(b, () => ferryJob(b, sim, cB));
+    while (!(yield* goExit(b))) yield* jobs(b, () => (key().hd >= 0 || key().used) ? null : ferryJob(b, sim, cB) || { k: 'nokey', go: stop => still(b, stop, { k: 'idle' }) });
+  }));
+};
+
+/* 쳇바퀴로 시각을 맞춰야 놓이는 다리 (그때그때 역할): 이쪽 쳇바퀴에서 시각을 맞추고 버티는 동안 나머지가 건너가고, 건너간 사람이 저쪽 쳇바퀴에서 같은 시각을 맞춰 주면 남은 사람도 건넌다.
+   c: { near(), far(): 쳇바퀴, t: 맞출 시각, open(): 다리가 놓였다, x0·x1: 다리의 이쪽·저쪽 끝, qx(b)·wx(b): 기다릴 곳 } */
+function wheelRelayJob(b, sim, c) {
+  const B = sim.bots, n = sim.n, near = c.near(), far = c.far();
+  const side = o => o.cx() < c.x0 ? -1 : o.cx() > c.x1 ? 1 : 0;
+  const left = B.filter(o => !o.me.fin && (o.me.dead > 0 || side(o) <= 0));
+  if (!left.length) return null;
+  if (b.me.dead > 0) return deadJ(b);
+  const s0 = side(b), crossJ = skyGoJ(b, 'cross', c.x1 + 44, 14);
+  if (s0 > 0) return holderOf(far, B.filter(o => live(o) && side(o) > 0), n) === b ? turnJ(b, far, c.t, 0.2) : skyIdleJ(b, 'fw', c.wx(b, B.filter(o => live(o) && side(o) > 0)));
+  if (s0 === 0) return crossJ;
+  if (n === 1) return c.open() ? crossJ : turnJ(b, near, c.t, 0.2);
+  if (far.on && c.open()) return crossJ;                               // 저쪽에서 받아 주고 있다
+  if (holderOf(near, B.filter(o => live(o) && side(o) < 0), n) === b) return turnJ(b, near, c.t, 0.2);
+  return c.open() && near.on ? crossJ : skyIdleJ(b, 'nw', c.qx(b, B.filter(o => live(o) && side(o) < 0)));
+}
+
+/* ───────── 13. 빙글빙글 ───────── */
+scripts.polar = function (sim) {
+  const B = sim.bots, n = sim.n, sh = share(sim, 'polar');
+  B.forEach(b => b.play(function* (b) {
+    yield* start(b);
+    const sky = i => b.T.W.skies[i], wh = i => b.T.W.wheels[i], door = i => b.obj('door', i), flag = () => b.T.W.flags[0];
+    // A. 북두칠성 관람차: 국자 발판에 타고 6시간(90°) 돌아 오른쪽 언덕으로
+    const cx = sky(0).cx, h0 = sky(0).vars.hr.home, PY = 8 * T, bowl = () => b.T.W.stars[0], handle = () => b.T.W.stars[1];
+    const GO = [30, 20], top = o => o.feet() < PY + 3 && o.cx() < cx + 436;                                                 // 깃발 바로 뒤가 B방 바다다: 깃발 너머에서는 촘촘히 서서 기다린다
+    const cA = { k: () => sky(0), near: () => wh(0), far: () => wh(1), tBoard: h0, tGo: h0 + 6, lim: [cx - 110, cx + 16], dockX: cx - 24, offX: cx + 224, ck: () => flag().idx,
+      wx: (b, who) => b.feet() > PY + 3 ? gatherX(b, flag(), GO) : cx + 350 + lineR(b, who.filter(top), n) * 12,   // 건넌 뒤에는 언덕 위에서 기다린다 (저쪽 쳇바퀴가 언덕 위에 있다). 이미 내려갔으면 깃발 너머에서
+      farOk: top,                                                        // 언덕 위에 있는 사람이 먼저 맡는다 (다 내려갔으면 계단으로 다시 올라온다)
+      east: o => o.cx() < cx + 29 && !starOn(o), west: o => o.cx() > cx + 170 && !starOn(o) && (o.feet() < PY + 3 || o.cx() > cx + 424),
+      rides: () => Math.abs(sky(0).hr - h0) < 0.4 && bowl().vis ? [bowl()] : [],
+      off: (o, s) => s === bowl() && ctr(s) > cx + 96 && s.y <= PY - 2 && s.y > PY - 90,
+      extra: b => {                                                      // 손잡이 발판에 탔으면 국자 발판으로 옮겨 탄다 (국자가 언덕 높이까지 올라간다)
+        const s = starOn(b), q = bowl();
+        if (s !== handle() || !q.vis || s.y - q.y > 72) return null;
+        return q.y < s.y - 5 ? { k: 'tobowl', go: stop => b.jump(ctr(q), 5, stop) } : { k: 'wbowl', go: stop => b.walkTo(Math.max(ctr(q), s.x + s.w + 18), 4, 10, stop) };
+      } };
+    yield* jobs(b, () => ferryJob(b, sim, cA) || gatherJob(b, B, flag(), GO));
+    // B. 별시계 다리 둘: 다리마다 적힌 시각이 다르다. 뒤에 남은 사람(빠져서 깃발로 돌아온 사람)이 있으면 첫 다리부터 다시 놓아 준다
+    // 기다리는 자리. 서로 길을 막을 때는 몸이 겹치지 못하므로, 두 다리 사이 섬(다섯 칸)에서 밀려 빠지지 않게 섬 오른쪽 끝부터 온 순서대로 붙어 선다 (qb·wb: 그때의 첫 자리)
+    const R = (i, wn, wf, qx, wx, qb, wb) => { const d = door(i); return { near: () => wh(wn), far: () => wh(wf), t: d.at, open: () => door(i).open < 0.1, x0: d.x - 4, x1: d.x + d.w + 4,
+      qx: (b, who) => blk() ? qb - rightOf(b, who) * 25 : qx - rk(b) * 8, wx: (b, who) => blk() ? wb - rightOf(b, who) * 25 : wx + rk(b) * 5 }; };
+    const isleR = door(1).x - 14;
+    const r1 = R(0, 2, 3, wh(2).x - 30, wh(3).x + 18, wh(2).x - 30, isleR), r2 = R(1, 3, 4, wh(3).x + 62, wh(4).x + 118, isleR, wh(4).x + 230);
+    yield* jobs(b, () => { behind(b, sim, sh, flag().x); return wheelRelayJob(b, sim, r1) || wheelRelayJob(b, sim, r2); });
     while (!(yield* goExit(b))) yield* b.wait(0.5);
   }));
 };

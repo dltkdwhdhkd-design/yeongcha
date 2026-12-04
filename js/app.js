@@ -93,8 +93,9 @@ function tick(now) {
   T.ev.length = 0;
   if (G.send) for (const m of T.out) G.send(m[0], m[1]);
   T.out.length = 0;
-  // 미는 소리
+  // 미는 소리 · 쳇바퀴 도는 소리
   const me = T.me;
+  if (me.wk && now - (G.wheelT || 0) > 170) { G.wheelT = now; A.play('wheel'); }
   if (me.pu && now - G.pushT > 280) { const b = T.W.byId[Math.abs(me.pu)]; G.pushT = now; if (b) { if (Math.abs(b.vx) > 8) { A.play('push'); G.R.spark('dust', me.x + 12, me.y + 27, 1); } else A.play('stuck', 500); } }
 }
 function onEvent(e, now, T) {
@@ -119,6 +120,8 @@ function onEvent(e, now, T) {
       G.stageSeen = e[1]; break;
     case 'btn': A.play('btn'); break;
     case 'door': A.play('door'); break;
+    case 'dusk': case 'dawn': { const k = W.byId[e[1]]; if (!k || Math.abs(k.cx - me.x) > 760) break;        // 내가 있는 방의 하늘만
+      A.play(e[0]); if (k.mode !== 'polar') R.text(k.cx, k.gy - k.ry - 30, e[0] === 'dusk' ? '밤이 됐다! 별이 보인다' : '날이 밝았다! 별이 안 보인다', e[0] === 'dusk' ? '#ffe066' : '#fff'); break; }
     case 'kick': { A.play('kick'); const o = W.byId[e[1]]; if (o) { R.spark('dust', o.px - o.ks * o.L * 0.8, o.py + 20, 8); if (o.launchV && o.kp < 0.85) R.text(o.px, o.py - 60, '힘이 모자라요! 다 같이 동시에!', '#ffd43b'); } break; }
     case 'boing': { A.play('boing'); const o = W.byId[e[1]]; if (o && o.kp < 0.85) R.text(o.x + o.w / 2, o.y - 60, '힘이 모자라요! 한 번에 뛰어요!', '#ffd43b'); break; }
     case 'thud': { A.play('thud'); const o = W.byId[e[1]]; if (o) R.spark('dust', o.x + o.w / 2, o.y + o.h, 8); break; }
@@ -198,14 +201,17 @@ function soloStart(stages) {
   else startGame({ slot: 0, slots: [0], stages: stages, solo: true, first: true, names: { 0: '나' }, onQuit: quit, seed: 1 + Math.floor(Math.random() * 999999), df: df });
 }
 (function () {
-  const box = $('solo-list');
-  YC.order.forEach((id, i) => { const d = YC.build(id), b = el('button', 'stg'); b.append(el('b', null, (i + 1) + '. ' + d.name), el('small', null, d.sci)); b.onclick = () => soloStart(YC.order.slice(i)); box.append(b); });
+  const box = $('solo-list'); let no = 0;
+  YC.packs.forEach(pk => {                                                                   // 편별로 묶어 보여 준다. 고른 스테이지부터 그 편의 끝까지 이어서 한다
+    box.append(el('h3', 'pk', pk.name + ' 편'));
+    pk.ids.forEach((id, j) => { const d = YC.build(id), b = el('button', 'stg'); b.append(el('b', null, (++no) + '. ' + d.name), el('small', null, d.sci)); b.onclick = () => soloStart(pk.ids.slice(j)); box.append(b); });
+  });
   const ai = $('solo-ai'), paint = () => { ai.textContent = ''; for (let k = 0; k <= 5; k++) { const c = el('button', 'chk' + (+store.get('yc-ai', '3') === k ? ' on' : ''), k ? k + '명' : '없이'); c.onclick = () => { store.set('yc-ai', String(k)); A.play('ui'); paint(); }; ai.append(c); } };
   paint();
   const dfb = $('solo-diff'), paintD = () => { dfb.textContent = ''; YC.DIFF.forEach((nm, k) => { const c = el('button', 'chk' + (+store.get('yc-diff', '0') === k ? ' on' : '') + (k ? ' hd' : ''), nm); c.onclick = () => { store.set('yc-diff', String(k)); A.play('ui'); paintD(); }; dfb.append(c); }); };
   paintD();
   $('b-solo').onclick = () => { A.play('ui'); show('s-solo'); };
-  $('b-solo-all').onclick = () => soloStart(YC.order.slice());
+  $('b-solo-all').onclick = () => soloStart(YC.packs[0].ids.slice());
 })();
 
 /* ═══════════════════ 학생 ═══════════════════ */
@@ -329,13 +335,13 @@ function showEnd(d, me) {
 }
 
 /* ═══════════════════ 선생님 ═══════════════════ */
-const H = { on: false, code: '', id: '', ph: 'lobby', run: 0, df: 0, mix: 1, t0: 0, players: new Map(), seq: 0, nTeams: 0, stages: YC.order.slice(), skip: {}, kick: [], viewers: {}, vr: {}, sel: null, timer: 0, db: '', manual: false, dirty: true, lastBeat: 0, lastUi: 0, final: null, frame: 0 };
+const H = { on: false, code: '', id: '', ph: 'lobby', run: 0, df: 0, mix: 1, t0: 0, players: new Map(), seq: 0, nTeams: 0, stages: YC.packs[0].ids.slice(), skip: {}, kick: [], viewers: {}, vr: {}, sel: null, timer: 0, db: '', manual: false, dirty: true, lastBeat: 0, lastUi: 0, final: null, frame: 0 };
 const SS = { get() { try { return JSON.parse(sessionStorage.getItem('yc-host') || 'null'); } catch (e) { return null; } }, set(v) { try { if (v) sessionStorage.setItem('yc-host', JSON.stringify(v)); else sessionStorage.removeItem('yc-host'); } catch (e) {} } };
 $('b-host').onclick = () => { A.play('ui'); hostOpen(null); };
 (function () { const s = SS.get(); if (s && s.code && Date.now() - s.at < 3 * 3600 * 1000) { const b = $('b-resume'); b.hidden = false; b.textContent = '열어 둔 방 ' + s.code + ' 다시 열기'; b.onclick = () => hostOpen(s); let auto = false; try { auto = sessionStorage.getItem('yc-autoresume') === '1'; sessionStorage.removeItem('yc-autoresume'); } catch (e) {} if (auto) setTimeout(() => hostOpen(s), 50); } })();
 function hostOpen(saved) {
   stopGame(); S.on = false; clearInterval(S.hello);
-  Object.assign(H, { on: true, ph: 'lobby', run: 0, t0: 0, seq: 0, nTeams: 0, stages: YC.order.slice(), skip: {}, kick: [], viewers: {}, vr: {}, sel: null, manual: false, dirty: true, final: null, finalStat: null, finalSplits: null, closed: false, db: '', lastUi: -1e9 });
+  Object.assign(H, { on: true, ph: 'lobby', run: 0, t0: 0, seq: 0, nTeams: 0, stages: YC.packs[0].ids.slice(), skip: {}, kick: [], viewers: {}, vr: {}, sel: null, manual: false, dirty: true, final: null, finalStat: null, finalSplits: null, closed: false, db: '', lastUi: -1e9 });
   H.players = new Map(); H.mix = +store.get('yc-hmix', '1') === 1 ? 1 : 0;   // 스테이지 순서 섞기 (처음엔 섞기)
   if (saved) {
     H.code = saved.code; H.id = saved.id; H.ph = saved.ph; H.run = saved.run; H.df = saved.df === 1 ? 1 : 0; H.t0 = saved.t0; H.nTeams = saved.nTeams; H.stages = saved.stages; H.manual = saved.manual; H.skip = saved.skip || {}; H.kick = saved.kick || []; H.seq = saved.seq || 0; H.final = saved.final || null; H.finalStat = saved.fstat || null; H.finalSplits = saved.fsplit || null;
@@ -411,8 +417,14 @@ function hostLobby() {
   const T = H.players.size ? Math.max(...[...H.players.values()].map(p => p.team)) + 1 : teamCount();
   $('hc-tn').textContent = String(T);
   $('hc-start').disabled = !H.players.size;
-  const cs = $('hc-stages'); cs.textContent = '';
-  YC.order.forEach((id, i) => { const b = el('button', 'chk' + (H.stages.indexOf(id) >= 0 ? ' on' : ''), (i + 1) + ' ' + YC.build(id).name); b.onclick = () => { const at = H.stages.indexOf(id); if (at >= 0) { if (H.stages.length > 1) H.stages.splice(at, 1); } else H.stages = YC.order.filter(x => x === id || H.stages.indexOf(x) >= 0); H.dirty = true; hostBeat(); }; cs.append(b); });
+  const cs = $('hc-stages'); cs.textContent = ''; let no = 0;
+  YC.packs.forEach((pk, pi) => {                                                             // 편 이름을 누르면 그 편을 통째로 넣거나 뺀다
+    if (pi) cs.append(el('span', 'brk'));
+    const all = pk.ids.every(id => H.stages.indexOf(id) >= 0), pb = el('button', 'chk pk' + (all ? ' on' : ''), pk.name + ' 편');
+    pb.onclick = () => { const keep = H.stages.filter(x => pk.ids.indexOf(x) < 0), next = all ? keep : keep.concat(pk.ids); if (!next.length) return; H.stages = YC.order.filter(x => next.indexOf(x) >= 0); A.play('ui'); H.dirty = true; hostBeat(); };
+    cs.append(pb);
+    pk.ids.forEach(id => { const b = el('button', 'chk' + (H.stages.indexOf(id) >= 0 ? ' on' : ''), (++no) + ' ' + YC.build(id).name); b.onclick = () => { const at = H.stages.indexOf(id); if (at >= 0) { if (H.stages.length > 1) H.stages.splice(at, 1); } else H.stages = YC.order.filter(x => x === id || H.stages.indexOf(x) >= 0); H.dirty = true; hostBeat(); }; cs.append(b); });
+  });
   const mx = $('hc-mix'); mx.textContent = '';                                          // 스테이지 순서: 고른 차례대로 / 판마다 섞기 (한 방의 모든 팀은 같은 순서·같은 배치)
   [['차례대로', 0], ['판마다 섞기', 1]].forEach(([nm, k]) => { const b = el('button', 'chk' + (H.mix === k ? ' on' : ''), nm); b.onclick = () => { if (H.mix === k) return; H.mix = k; store.set('yc-hmix', String(k)); A.play('ui'); H.dirty = true; hostBeat(); }; mx.append(b); });
   const dfb = $('hc-diff'); dfb.textContent = '';
@@ -499,12 +511,17 @@ function hostEndUi() {
   const top = (idx, min) => { let b = null; for (const x of st) if (x.s[idx] >= min && (!b || x.s[idx] > b.s[idx])) b = x; return b; };
   [[0, 3, '💪 영차왕', x => '상자를 ' + x.s[0].toFixed(0) + '초 동안 밀었어요'], [3, 3, '🪜 든든한 받침', x => '친구를 ' + x.s[3].toFixed(0) + '초 동안 머리에 이고 있었어요'], [2, 2, '💦 풍덩왕', x => x.s[2] + '번 빠졌어요'], [1, 1.5, '🐸 청개구리', x => x.s[1].toFixed(0) + '초 동안 반대로 밀었어요'], [4, 1.5, '🛋 무임승차', x => '친구들이 미는 상자 위에 ' + x.s[4].toFixed(0) + '초 동안 타고 있었어요']]
     .forEach(a => { const x = top(a[0], a[1]); if (!x) return; const d = el('div', 'aw'); d.append(el('b', null, a[2] + '  '), document.createTextNode(x.name + ' (' + teamName(x.team) + ') — ' + a[3](x))); aw.append(d); });
-  $('he-sci').innerHTML = '<b>오늘 몸으로 해 본 것</b><br>' +
-    '· <b>알짜힘</b>: 같은 방향으로 민 힘은 더해지고, 반대로 민 힘은 그만큼 빠진다. 합쳐서 0이면 꿈쩍도 안 한다.<br>' +
-    '· <b>마찰력</b>: 거친 모래 위나 무거울수록(위에 올라타면) 크고, 얼음 위에서는 작아서 계속 미끄러진다.<br>' +
-    '· <b>무게(중력)</b>: 시소는 무거운 쪽이 내려가고, 받침점에서 멀리 설수록 더 크게 작용한다.<br>' +
-    '· <b>탄성력</b>: 용수철은 많이 눌릴수록 되돌아가려는 힘이 크다. 그래서 다 같이 눌렀다 한 번에 놓아야 높이 튄다.<br>' +
-    '· <b>부력</b>: 뗏목은 실은 무게만큼 더 잠긴다. 가벼우면 높이 뜨고, 너무 무거우면 가라앉는다.';
+  const did = id => H.stages.indexOf(id) >= 0, L = [];
+  if (YC.packs[0].ids.some(did)) L.push(
+    '· <b>알짜힘</b>: 같은 방향으로 민 힘은 더해지고, 반대로 민 힘은 그만큼 빠진다. 합쳐서 0이면 꿈쩍도 안 한다.',
+    '· <b>마찰력</b>: 거친 모래 위나 무거울수록(위에 올라타면) 크고, 얼음 위에서는 작아서 계속 미끄러진다.',
+    '· <b>무게(중력)</b>: 시소는 무거운 쪽이 내려가고, 받침점에서 멀리 설수록 더 크게 작용한다.',
+    '· <b>탄성력</b>: 용수철은 많이 눌릴수록 되돌아가려는 힘이 크다. 그래서 다 같이 눌렀다 한 번에 놓아야 높이 튄다.',
+    '· <b>부력</b>: 뗏목은 실은 무게만큼 더 잠긴다. 가벼우면 높이 뜨고, 너무 무거우면 가라앉는다.');
+  if (did('dusk')) L.push('· <b>낮과 밤</b>: 지구가 하루에 한 바퀴 스스로 돌아(자전) 낮과 밤이 바뀐다. 별은 낮에도 그 자리에 떠 있지만 햇빛에 가려 보이지 않는다.');
+  if (did('ride')) L.push('· <b>별의 일주 운동</b>: 별은 동쪽에서 떠서 남쪽 하늘을 지나 서쪽으로 진다. 1시간에 15°씩 움직여, 뜬 지 6시간 뒤에 가장 높이 오고(남중) 12시간 뒤에 진다. 그래서 해 질 때 뜬 별이 해 뜰 때 진다.');
+  if (did('polar')) L.push('· <b>북쪽 하늘</b>: 별은 북극성을 중심으로 시계 반대 방향으로 1시간에 15°씩 돈다. 북두칠성 국자 끝 두 별을 이으면 북극성을 가리키고, 그 방향으로 시각을 읽을 수 있다.');
+  $('he-sci').innerHTML = '<b>오늘 몸으로 해 본 것</b><br>' + L.join('<br>');
 }
 
 /* ═══════════════════ 시작 ═══════════════════ */
