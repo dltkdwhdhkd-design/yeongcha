@@ -426,6 +426,28 @@ function wheel(L, k, x, base, o) { return L.add(Object.assign({ type: 'wheel', x
 function sea(L, c0, c1) { L.fill(c0, GY, c1, 15, ' '); L.add({ type: 'water', x: X(c0), y: X(GY) + 7, w: X(c1 - c0 + 1), h: 89 }); }
 const zAt = (id, k) => SKY.ZOD[(SKY.ZOD.indexOf(id) + k + 12) % 12];
 
+function sunGate(L, R, c2, day, noon) {
+  // B. 해 문: 해가 떠 있는 동안만 열린다. 별 다리는 밤에만 있다 → 밤에 건너고, 낮으로 돌려 문을 지난다.
+  //    문 너머 쳇바퀴에 선 사람이 다시 밤으로 돌려 남은 사람을 건네고, 낮으로 돌려 문을 열어 준다
+  const hB = noon ? R.pick([14, 15, 16], 15) : R.pick([11, 12, 13], 12);
+  const kB = archSky(L, c2, { day0: day, vars: { hr: noon ? hrv(hB, 10, 34, { snap: 1 }) : hrv(hB, hB, hB + 24) }, all: 1 });
+  conStars(L, kB, SKY.ZOD);
+  sea(L, c2 - 8, c2 + 7);
+  wheel(L, kB, X(c2 - 13), X(GY));
+  wheel(L, kB, X(c2 + 10), X(GY), { maxN: 1 });                  // 혼자 연습: 건너온 뒤 낮으로 돌릴 쳇바퀴
+  // 릴레이의 해 문은 태양이 가장 높은 정오 무렵에만 열린다.
+  if (noon) {
+    L.add({ type: 'sign', x: X(c2 - 15), y: X(GY), txt: '정오에 열림', size: 11, w: 68 });
+    L.add({ type: 'sign', x: X(c2 + 14), y: X(9), txt: '낮 12시', size: 13, w: 86 });
+  }
+  const sun = L.add({ type: 'cond', sky: kB, v: 'hr', val: 12, tol: noon ? 0.49 : 6.18, mod: 24 });
+  L.fill(c2 + 14, 0, c2 + 15, 10);
+  L.add({ type: 'door', x: X(c2 + 14) + 8, y: X(11), w: 48, h: 64, link: [sun], fast: true, style: 'sun' });
+  wheel(L, kB, X(c2 + 18), X(GY));
+  L.zones.push({ x0: X(c2 - 17), x1: X(L.w), cx: X(c2), sky: kB });
+  L.add({ type: 'exit', x: X(c2 + 23), y: X(GY) - 60, w: 44, h: 60 });
+}
+
 /* 11. 해야 져라 — 지구의 자전: 낮과 밤. 별은 낮에도 그 자리에 있지만 밤에만 보인다 (밤에만 딛고 설 수 있다) */
 S.dusk = (R, M) => {
   const L = new LB(79, 17), c1 = 19, c2 = 52;
@@ -443,20 +465,7 @@ S.dusk = (R, M) => {
   L.add({ type: 'sign', x: X(2), y: X(GY), txt: '올라가서 걷기 · 내릴 땐 점프', size: 12, w: 178 });
   L.add({ type: 'flag', x: X(c1 + 17), y: X(GY), idx: 1 });                 // 쳇바퀴에서 뛰어내리며 건너뛰지 못할 만큼 떨어뜨려 둔다
   L.zones.push({ x0: 0, x1: X(c1 + 16), cx: X(c1), sky: kA });
-  // B. 해 문: 해가 떠 있는 동안만 열린다. 별 다리는 밤에만 있다 → 밤에 건너고, 낮으로 돌려 문을 지난다.
-  //    문 너머 쳇바퀴에 선 사람이 다시 밤으로 돌려 남은 사람을 건네고, 낮으로 돌려 문을 열어 준다
-  const hB = R.pick([11, 12, 13], 12);
-  const kB = archSky(L, c2, { day0: day, vars: { hr: hrv(hB, hB, hB + 24) }, all: 1 });
-  conStars(L, kB, SKY.ZOD);
-  sea(L, c2 - 8, c2 + 7);
-  wheel(L, kB, X(c2 - 13), X(GY));
-  wheel(L, kB, X(c2 + 10), X(GY), { maxN: 1 });                  // 혼자 연습: 건너온 뒤 낮으로 돌릴 쳇바퀴
-  const sun = L.add({ type: 'cond', sky: kB, v: 'hr', val: 12, tol: 6.18, mod: 24 });
-  L.fill(c2 + 14, 0, c2 + 15, 10);
-  L.add({ type: 'door', x: X(c2 + 14) + 8, y: X(11), w: 48, h: 64, link: [sun], fast: true, style: 'sun' });
-  wheel(L, kB, X(c2 + 18), X(GY));
-  L.zones.push({ x0: X(c1 + 16), x1: X(79), cx: X(c2), sky: kB });
-  L.add({ type: 'exit', x: X(c2 + 23), y: X(GY) - 60, w: 44, h: 60 });
+  sunGate(L, R, c2, day);
   return L.done({ id: 'dusk', name: '해야 져라', sub: '밤에만 놓이는 별 다리', sci: '지구의 자전 · 낮과 밤', pack: 'sky' });
 };
 
@@ -522,9 +531,40 @@ S.polar = (R, M) => {
   return L.done({ id: 'polar', name: '빙글빙글', sub: '북극성 둘레를 도는 별', sci: '북쪽 하늘의 일주 운동', pack: 'sky' });
 };
 
-YC.order = ['push', 'ice', 'saw', 'spring', 'raft', 'circuit', 'fire', 'balloon', 'freeze', 'light', 'dusk', 'ride', 'polar'];
+/* 14. 별빛 릴레이 — 두 다리를 양 끝의 쳇바퀴 두 대로 번갈아 놓고, 밤의 별 다리와 낮의 해 문을 지난다. */
+S.relay = (R, M) => {
+  const L = new LB(79, 17), cx = X(22) + 8, c2 = 52;
+  L.fill(0, GY, 78, 16);
+  L.spawn = { x: X(1), y: X(GY) };
+
+  // A. 두 다리의 시각이 달라 동시에 놓일 수 없다. 가운데 섬에는 혼자 할 때만 쳇바퀴가 있다.
+  //    이쪽 사람이 첫 다리, 다음 다리를 놓아 주고, 건너간 사람이 같은 순서로 두 다리를 놓아 준다.
+  const h0 = R.pick([20, 21, 22], 21);
+  const pair = R.pick([[3, 1], [4, 2], [2, 5], [1, 4], [5, 2], [3, -1]], [3, 1]);
+  const k = L.add({ type: 'sky', mode: 'polar', cx: cx, cy: 173, gy: X(GY), ring: 114, ptr: 1, noClock: !!M.x,
+    vars: { hr: hrv(h0, 18.5, 29.5, { snap: 1 }) },
+    figs: [{ id: 'uma', a0: 262.25, sc: 2.55 }, { id: 'cas', a0: 262.25 + SKY.PFIG.cas.ref - SKY.PFIG.uma.ref, sc: 2.55 }] });
+  for (let i = 0; i < 2; i++) {
+    const col = 11 + i * 12, at = h0 + pair[i];
+    sea(L, col, col + 4);
+    const on = L.add({ type: 'cond', sky: k, v: 'hr', val: at, tol: 0.49 });
+    L.add({ type: 'door', x: X(col), y: X(GY), w: X(5), h: 14, link: [on], inv: true, rate: 3, style: 'bridge', at: at });
+  }
+  wheel(L, k, X(7), X(GY));
+  wheel(L, k, X(16.5), X(GY), { maxN: 1 });
+  wheel(L, k, X(29), X(GY));
+  L.add({ type: 'sign', x: X(4), y: X(GY), txt: '한 눈금은 1시간', size: 12, w: 106 });
+  L.add({ type: 'flag', x: X(c2 - 16), y: X(GY), idx: 1 });
+  L.zones.push({ x0: 0, x1: X(c2 - 17), cx: X(18), sky: k });
+
+  // B. 이제는 다리를 건넌 뒤에야 해 문을 열 수 있다. 문 반대편에서 같은 순서로 받아 준다.
+  sunGate(L, R, c2, R.pick([35, 126, 218, 310], 126), true);
+  return L.done({ id: 'relay', name: '별빛 릴레이', sub: '두 다리를 차례로 놓고 정오에 해 문을 열자', sci: '낮과 밤 · 별의 일주 운동', pack: 'sky' });
+};
+
+YC.order = ['push', 'ice', 'saw', 'spring', 'raft', 'circuit', 'fire', 'balloon', 'freeze', 'light', 'dusk', 'ride', 'polar', 'relay'];
 /* 묶음: 방을 만들 때 묶음째 고를 수 있다. 처음에는 첫 묶음만 골라져 있다 */
-YC.packs = [{ id: 'sci', name: '힘과 물질', ids: YC.order.slice(0, 10) }, { id: 'sky', name: '하늘', ids: ['dusk', 'ride', 'polar'] }];
+YC.packs = [{ id: 'sci', name: '힘과 물질', ids: YC.order.slice(0, 10) }, { id: 'sky', name: '하늘', ids: ['dusk', 'ride', 'polar', 'relay'] }];
 const cache = {};
 /* df: 0 노말, 1 하드. 같은 (스테이지, 씨앗, 난이도)면 늘 같은 판
    노말도 장치가 여럿 붙은 판(M.hard)이다. 하드(M.x)는 여기에 색 단추(정해진 친구만 누를 수 있다)·불 꺼진 방이 붙고,

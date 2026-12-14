@@ -1,0 +1,40 @@
+/* 같은 팀에만 보이는 신호 */
+#team-signals, #signal-notes { --navy: var(--ink); --milk: var(--paper); --mint: var(--green); --lemon: var(--yellow); color: var(--navy); font-weight: 800; }
+#team-signals { position: absolute; right: calc(12px + env(safe-area-inset-right)); top: calc(63px + env(safe-area-inset-top)); z-index: 4; }
+#team-signals button, #signal-list, .signal-call { background: var(--milk); border: 2.5px solid var(--navy); border-radius: 14px; box-shadow: 0 3px var(--navy); }
+#team-signals button { display: flex; align-items: center; justify-content: center; gap: 6px; font: 400 17px var(--display); color: inherit; min-height: 38px; padding: 5px 10px; cursor: pointer; touch-action: manipulation; }
+#team-signals button:hover, #team-signals button[aria-expanded="true"] { background: var(--mint); }
+#team-signals button:active { transform: translateY(2px); box-shadow: 0 1px var(--navy); }
+#team-signals button:disabled { opacity: .55; cursor: default; }
+#team-signals kbd { margin: 0; padding: 1px 3px; font: inherit; font-size: 12px; min-width: 19px; color: var(--milk); background: var(--navy); border: 0; box-shadow: none; border-radius: 5px; }
+#signal-list { position: absolute; right: 0; top: calc(100% + 9px); padding: 6px; width: max-content; display: grid; gap: 4px; }
+#signal-list button { justify-content: flex-start; font-size: 16px; padding: 7px 9px; border: 0; border-radius: 8px; box-shadow: none; min-height: 42px; }
+#signal-list button:nth-child(4) { background: var(--lemon); }
+#signal-notes { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.signal-call { display: flex; align-items: center; gap: 6px; position: absolute; left: 0; top: 0; padding: 6px 10px; font-size: 15px; line-height: 1.3; white-space: nowrap; border-radius: 15px; animation: signal-in .14s ease-out; }
+.signal-call strong { font: 400 1.1em var(--display); }
+.signal-call i { width: 13px; height: 13px; border: 2px solid; border-radius: 5px; }
+.signal-call span { font-size: .82em; max-width: 6em; overflow: hidden; text-overflow: ellipsis; }
+.signal-call::after { content: ""; position: absolute; left: calc(var(--tip) - 7px); bottom: -8px; width: 11px; height: 11px; background: inherit; border: solid var(--navy); border-width: 0 2.5px 2.5px 0; transform: rotate(45deg); }
+.signal-call[data-side="left"]::after, .signal-call[data-side="right"]::after { top: calc(50% - 7px); left: -8px; transform: rotate(135deg); }
+.signal-call[data-side="right"]::after { left: auto; right: -8px; transform: rotate(-45deg); }
+.signal-call.countdown { background: var(--lemon); }
+.signal-call.countdown b { display: grid; place-items: center; min-width: 1.55em; height: 1.55em; font-size: 1.3em; background: var(--navy); color: white; border-radius: 9px; }
+.signal-call.countdown.now { background: var(--mint); }
+.signal-call.countdown.now b { padding-inline: 6px; }
+@keyframes signal-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .signal-call { animation: none; } }
+@media (pointer: coarse) { #b-signals kbd { display: none; } }
+@media (max-height: 520px), (max-width: 560px) {
+  #team-signals { top: calc(56px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); }
+  #team-signals button { font-size: 14px; gap: 4px; padding: 4px 7px; border-radius: 10px; min-height: 33px; }
+  #signal-list { grid-template-columns: repeat(2, auto); }
+  #signal-list button { min-height: 38px; }
+  #signal-list button:last-child { grid-column: 1 / -1; }
+  .signal-call { font-size: 13px; padding: 4px 7px; gap: 4px; }
+  .signal-call span { max-width: 4em; }
+}
+@media (max-height: 379px) and (min-width: 470px) {
+  #signal-list { grid-template-columns: repeat(3, auto); }
+  #signal-list button:last-child { grid-column: span 2; }
+}

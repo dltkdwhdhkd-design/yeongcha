@@ -4,8 +4,18 @@
 const YC = window.YC, Net = window.YCNet, A = window.YCAudio, RD = window.YCRender;
 const $ = id => document.getElementById(id);
 const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt !== undefined) e.textContent = txt; return e; };
-const fmt = ms => { ms = Math.max(0, ms || 0); const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); };
-const store = { get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+const fmt = ms => { ms = Math.max(0, Math.round((ms || 0) / 100) * 100); const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); };
+// 기기에서 저장을 막아 둔 경우에도 현재 창에서는 설정을 바꿀 수 있다.
+const temporary = new Map();
+const store = {
+  get(k, d) {
+    if (temporary.has(k)) return temporary.get(k);
+    try { return localStorage.getItem(k) ?? d; } catch { return d; }
+  },
+  set(k, v) {
+    try { localStorage.setItem(k, v); temporary.delete(k); } catch { temporary.set(k, v); }
+  }
+};
 const qs = new URLSearchParams(location.search);
 const teamName = k => (k + 1) + '팀';
 const MEDAL = ['🥇', '🥈', '🥉'];
@@ -18,56 +28,117 @@ document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', 
 
 /* ═══════════════════ 게임 화면 (학생 · 혼자 연습 공통) ═══════════════════ */
 const G = { team: null, R: new RD($('cv')), on: false, solo: false, names: {}, keys: {}, touch: {}, inp: { l: 0, r: 0, j: 0, jp: 0, en: 0 }, pj: 0, acc: 0, last: 0, hudT: 0, voteUntil: 0, pushT: 0, okey: '', send: null, rank: null, myTeam: 0, q: 1, slow: 0, rtt: 0, rttT: 0, toastT: 0, matesKey: '', onQuit: null, heavyT: 0 };
+// 연습 중 멈춘 시간은 물리·타이머·AI가 모두 같은 시계에서 뺀다.
+G.offset = 0;
+const clock = () => (G.pausedAt ?? performance.now()) - G.offset;
 const CODE = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'j', KeyW: 'j', Space: 'j', KeyZ: 'j', ArrowDown: 'en', KeyS: 'en', KeyE: 'en', Enter: 'en', NumpadEnter: 'en' };
 
 function fitCanvas() { G.R.fit(window.innerWidth, window.innerHeight, (window.devicePixelRatio || 1) * G.q); }
 window.addEventListener('resize', () => { if (G.on) fitCanvas(); });
 window.addEventListener('keydown', e => {
-  if (!G.on || e.target.tagName === 'INPUT') return;
+  if (!G.on || e.target.tagName === 'INPUT' || e.defaultPrevented) return;
+  if (G.pausedAt != null || G.team.TS.ph === YC.PH_DONE || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === 'Escape' && G.solo && !e.repeat) { e.preventDefault(); pause(); return; }
+  if (e.code === 'KeyH' && !e.repeat) { $('b-guide').click(); return; }
   const k = CODE[e.code];
-  if (k) { G.keys[k] = 1; e.preventDefault(); $('touch').hidden = true; }
+  if (k) { if (!e.repeat) press(k); G.keys[k] = 1; e.preventDefault(); $('touch').hidden = true; }
   else if (e.code === 'KeyR' && !e.repeat) vote();
   else if (e.code === 'KeyM' && !e.repeat) mute();
 });
 window.addEventListener('keyup', e => { const k = CODE[e.code]; if (k) G.keys[k] = 0; });
-window.addEventListener('blur', () => { G.keys = {}; G.touch = {}; document.querySelectorAll('.tb.down').forEach(b => b.classList.remove('down')); });
+// 두 물리 갱신 사이에 눌렀다 뗀 점프·문 입력도 한 번은 반영한다.
+function press(k) { if (!G.keys[k] && !G.touch[k] && (k === 'j' || k === 'en')) G.taps[k] = true; }
+function releaseKeys() { G.keys = {}; G.touch = {}; G.taps = {}; G.pj = 0; document.querySelectorAll('.tb.down').forEach(b => b.classList.remove('down')); }
+window.addEventListener('blur', releaseKeys);
 document.addEventListener('pointerdown', e => { if (e.pointerType === 'touch' && G.on) $('touch').hidden = false; }, { passive: true });
 document.querySelectorAll('.tb').forEach(b => {
   const k = b.dataset.k;
-  const down = e => { e.preventDefault(); G.touch[k] = 1; b.classList.add('down'); try { b.setPointerCapture(e.pointerId); } catch (x) {} };
+  const down = e => { e.preventDefault(); press(k); G.touch[k] = 1; b.classList.add('down'); try { b.setPointerCapture(e.pointerId); } catch (x) {} };
   const up = e => { e.preventDefault(); G.touch[k] = 0; b.classList.remove('down'); };
   b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
   b.addEventListener('contextmenu', e => e.preventDefault());
 });
-function vote() { if (!G.team || G.team.TS.ph !== YC.PH_PLAY) return; const now = performance.now(); G.voteUntil = now < G.voteUntil ? 0 : now + 7000; A.play('ui'); }
-function mute() { const on = A.toggle(); $('b-mute').textContent = on ? '🔊' : '🔇'; }
-$('b-vote').onclick = vote; $('b-mute').onclick = mute; $('b-mute').textContent = A.on ? '🔊' : '🔇';
-$('b-full').onclick = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) {} };
+function vote() { if (!G.team || G.team.TS.ph !== YC.PH_PLAY) return; const now = clock(); G.voteUntil = now < G.voteUntil ? 0 : now + 7000; A.play('ui'); }
+function soundButtons() {
+  for (const id of ['title-mute', 'b-mute']) {
+    const b = $(id);
+    b.querySelector('use').setAttribute('href', A.on ? '#i-audio' : '#i-silent');
+    b.title = (A.on ? '소리 끄기' : '소리 켜기') + (G.on ? ' (M)' : '');
+    b.setAttribute('aria-label', b.title);
+  }
+}
+function mute() { if (A.toggle()) A.play('ui'); soundButtons(); }
+async function fullscreen() {
+  try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
+  catch { if (G.on) toast('이 브라우저에서는 전체 화면을 사용할 수 없어요.'); }
+}
+$('b-vote').onclick = vote;
+$('title-mute').onclick = $('b-mute').onclick = mute; soundButtons();
+$('title-full').onclick = $('b-full').onclick = fullscreen;
+if (!document.fullscreenEnabled) $('title-full').hidden = $('b-full').hidden = true;
+$('title-help').onclick = () => { A.play('ui'); $('manual').showModal(); };
+$('m-close').onclick = () => $('manual').close();
+$('m-play').onclick = () => { $('manual').close(); $('b-solo').click(); };
 $('b-quit').onclick = () => { if (G.onQuit) G.onQuit(); };
-function toast(s) { const t = $('h-toast'); t.textContent = s; t.hidden = false; G.toastT = performance.now() + 2200; }
+function toast(s) { const t = $('h-toast'); t.textContent = s; t.hidden = false; G.toastT = clock() + 2200; }
+function guideText() {
+  const T = G.team, entry = window.YCGuide[T.W.def.id], ck = T.me.ck;
+  return (T.slots.length === 1 && entry.solo && entry.solo[ck]) || entry.tips[ck] || T.W.def.sub;
+}
+$('b-guide').onclick = () => {
+  if (!G.team || G.team.TS.ph !== YC.PH_PLAY) return;
+  A.play('ui');
+  G.tipUntil = G.tipUntil > clock() ? 0 : clock() + 7500;
+};
+function pause() {
+  if (!G.on || !G.solo || G.pausedAt != null || G.team.TS.ph >= YC.PH_CLEAR) return;
+  G.pausedAt = performance.now(); releaseKeys();
+  const T = G.team, def = T.W.def;
+  $('pause-time').textContent = fmt(T.time(clock()));
+  $('pause-stage').textContent = def.name + ' · ' + def.sci;
+  $('pause-tip').textContent = guideText();
+  $('pause-science').textContent = window.YCGuide[def.id].science;
+  $('pause').showModal();
+}
+function resume() {
+  if (G.pausedAt == null) return;
+  G.offset += performance.now() - G.pausedAt; G.pausedAt = null;
+  $('pause').close(); releaseKeys(); G.last = clock();
+}
+$('b-pause').onclick = pause; $('b-continue').onclick = resume;
+$('pause').oncancel = e => { e.preventDefault(); resume(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
 /* o: { slot, slots, stages, team, names, solo, first, send(type, payload), onQuit } */
 function startGame(o) {
   stopGame();
+  G.offset = 0; G.tipUntil = 0; G.progressKey = ''; G.hudT = -1000;
   G.solo = !!o.solo; G.names = o.names || {}; G.send = o.send || null; G.myTeam = o.team | 0; G.onQuit = o.onQuit || null; G.practice = o.practice || null; G.errShown = '';
   G.team = new YC.Team({ slot: o.slot, slots: o.slots, stages: o.stages, build: YC.build, team: o.team | 0, spect: !o.solo, late: !!o.late, seed: o.seed | 0, df: o.df | 0, seq0: Math.floor(Date.now() / 50) % 100000000 });
-  if (o.solo) G.team.cd0 = 1.4;
+  if (o.solo) { G.team.cd0 = 1.4; G.rank = null; }
   if (o.restore) G.team.restore(o.restore, performance.now());
   G.snapKey = o.snapKey || null; G.snapT = 0;
   G.team.start(performance.now(), !!o.first);
   show('s-play'); fitCanvas();
-  G.on = true; G.last = performance.now(); G.acc = 0; G.pj = 0; G.okey = ''; G.voteUntil = 0; G.stageSeen = -1; G.rttT = 0; G.keys = {}; G.touch = {}; G.matesKey = ''; G.R.cam.set = false; G.R.fx.length = 0;
-  $('b-quit').hidden = !o.solo; $('h-rank').hidden = true; $('b-vote').hidden = false; $('h-mates').hidden = !!o.solo && !o.practice;
+  releaseKeys();
+  G.on = true; G.last = performance.now(); G.acc = 0; G.okey = ''; G.voteUntil = 0; G.stageSeen = -1; G.rttT = 0; G.matesKey = ''; G.R.cam.set = false; G.R.fx.length = 0;
+  soundButtons(); $('b-pause').hidden = !o.solo; $('h-rank').hidden = true; $('b-vote').hidden = false; $('h-mates').hidden = !!o.solo && !o.practice;
   $('touch').hidden = !(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
-  requestAnimationFrame(frame);
+  G.animation = requestAnimationFrame(frame);
   return G;
 }
-function stopGame() { if (G.practice) { G.practice.stop(); G.practice = null; } G.on = false; G.team = null; $('h-over').hidden = true; $('h-hint').hidden = true; $('h-vote').hidden = true; $('h-toast').hidden = true; }
+function stopGame() {
+  cancelAnimationFrame(G.animation);
+  if ($('pause').open) $('pause').close();
+  G.pausedAt = null; G.offset = 0;
+  window.YCSignals.stop(); $('h-guide').hidden = true;
+  if (G.practice) { G.practice.stop(); G.practice = null; } G.on = false; G.team = null; $('h-over').hidden = true; $('h-hint').hidden = true; $('h-vote').hidden = true; $('h-toast').hidden = true; }
 
 function frame() {
   if (!G.on) return;
-  requestAnimationFrame(frame);
-  const now = performance.now(); const dt = Math.min(0.12, (now - G.last) / 1000); G.last = now; G.acc += dt;
+  G.animation = requestAnimationFrame(frame);
+  if (G.pausedAt != null) return;
+  const now = clock(); const dt = Math.min(0.12, (now - G.last) / 1000); G.last = now; G.acc += dt;
   // 느린 기기: 그림 해상도를 낮춘다
   if (dt > 0.03) { if (++G.slow > 90 && G.q > 0.55) { G.q = Math.max(0.55, G.q - 0.2); G.slow = 0; fitCanvas(); } } else if (G.slow > 0) G.slow--;
   let n = 0;
@@ -77,7 +148,9 @@ function frame() {
 }
 function tick(now) {
   const T = G.team, k = G.keys, t = G.touch, inp = G.inp, j = k.j || t.j ? 1 : 0;
-  inp.l = k.l || t.l ? 1 : 0; inp.r = k.r || t.r ? 1 : 0; inp.j = j; inp.jp = j && !G.pj ? 1 : 0; inp.en = k.en || t.en ? 1 : 0; G.pj = j;
+  inp.l = k.l || t.l ? 1 : 0; inp.r = k.r || t.r ? 1 : 0;
+  inp.j = j; inp.jp = G.taps.j || (j && !G.pj) ? 1 : 0; inp.en = k.en || t.en || G.taps.en ? 1 : 0;
+  G.pj = j; G.taps.j = G.taps.en = false;
   if (G.bot) G.bot(inp);                                                                    // 시험용: 봇이 대신 누른다
   if (G.practice) G.practice.step(now);                                                     // 혼자 연습: AI 친구들의 게임을 같이 돌린다
   T.me.vote = now < G.voteUntil ? 1 : 0;
@@ -109,10 +182,16 @@ function onEvent(e, now, T) {
     case 'flag': A.play('flag'); R.spark('drop', me.x + 12, me.y, 8, '#69db7c'); break;
     case 'enter': A.play('enter'); R.ring(me.x + 12, me.y + 14, '#ffd43b'); break;
     case 'launch': A.play('launch'); R.spark('dust', me.x + 12, me.y + 28, 8); break;
-    case 'go': A.play('go'); break;
-    case 'clear': A.play('clear'); break;
+    case 'go':
+      A.play('go');
+      if (G.solo && T.TS.stage === 0 && !store.get('yc-instructions', '')) {
+        G.tipUntil = now + 5300; store.set('yc-instructions', '1');
+      }
+      break;
+    case 'clear': A.play('clear'); if (G.solo) training.record(T); break;
     case 'done': A.play('done'); break;
     case 'stage':
+      G.tipUntil = 0; G.progressKey = '';
       R.cam.set = false; R.fx.length = 0; G.voteUntil = 0;
       if (e[2]) { toast('누가 빠졌어요! 다 같이 깃발부터 다시'); A.play('die'); }
       else if (e[1] === G.stageSeen) toast('처음부터 다시!');
@@ -136,11 +215,28 @@ function onEvent(e, now, T) {
 function draw(now) {
   const T = G.team, me = T.me;
   G.R.draw({ W: T.W, people: T.people(), me: T.slot, names: G.names, ck: me.ck, t: now / 1000, focus: me.fin ? null : { x: me.x + 12 + (me.dead > 0 ? 0 : me.face * 26), y: me.y + 14 }, hint: G.practice && T.TS.ph === YC.PH_PLAY && !me.fin && !(me.dead > 0) ? G.practice.hint() : null });
+  window.YCSignals.draw(G, now);
   if (now - G.hudT > 90) { G.hudT = now; hud(now); }
 }
 function hud(now) {
   const T = G.team, TS = T.TS, me = T.me, def = T.W.def;
-  $('h-stage').textContent = 'STAGE ' + (TS.stage + 1) + '/' + T.stages.length + ' · ' + def.name + (T.df ? ' · 하드' : '');
+  const state = [TS.stage, TS.ph, me.ck, me.fin, T.W.key && T.W.key.hd, T.W.key && T.W.key.used].join('/');
+  if (G.progressKey !== state) {
+    G.progressKey = state;
+    const tag = (G.solo && training.daily()) ? '오늘의 도전' : (TS.stage + 1) + ' / ' + T.stages.length;
+    $('h-stage').replaceChildren(el('b', null, tag), el('span', null, def.name + (T.df ? ' · 하드' : '')));
+    const bar = $('h-progress'); bar.replaceChildren();
+    const count = T.W.flags.length + 1;
+    for (let i = 0; i < count; i++) bar.append(el('i', i < me.ck || me.fin ? 'done' : i === me.ck ? 'here' : ''));
+    bar.append(el('small', null, me.fin ? '도착' : (me.ck + 1) + '/' + count + ' 구간'));
+    if (T.W.key) bar.append(el('small', 'key', T.W.key.used ? '열림' : T.W.key.hd >= 0 ? '열쇠 ✓' : '열쇠 필요'));
+    $('b-guide').disabled = $('b-vote').disabled = TS.ph !== YC.PH_PLAY;
+    $('b-pause').disabled = TS.ph >= YC.PH_CLEAR;
+  }
+  const tips = $('h-guide');
+  tips.hidden = !(G.tipUntil > now && TS.ph === YC.PH_PLAY && !me.fin);
+  if (!tips.hidden && tips.textContent !== guideText()) tips.textContent = guideText();
+  $('b-guide').classList.toggle('on', !tips.hidden);
   $('h-time').textContent = fmt(TS.ph === YC.PH_DONE ? T.total(now) : T.time(now));
   $('h-total').textContent = T.stages.length > 1 && TS.ph !== YC.PH_DONE ? '합계 ' + fmt(T.total(now)) : '';
   if (G.toastT && now > G.toastT) { $('h-toast').hidden = true; G.toastT = 0; }
@@ -150,7 +246,7 @@ function hud(now) {
   const key = T.slots.join(',') + '|' + T.slots.map(s => s === T.slot ? 1 : (T.ghosts[s].present ? (T.ghosts[s].rep && T.ghosts[s].rep.fin && T.ghosts[s].rep.sr === T.sr() ? 2 : 1) : 0)).join('') + (me.fin ? 'f' : '');
   if (key !== G.matesKey) {
     G.matesKey = key; const box = $('h-mates'); box.textContent = '';
-    for (const s of T.slots) { const g = T.ghosts[s], d = el('div', 'mate' + (s !== T.slot && !g.present ? ' off' : '') + ((s === T.slot ? me.fin : g.rep && g.rep.fin && g.rep.sr === T.sr()) ? ' fin' : '')); const i = el('i'); i.style.background = RD.COL[s % 6]; d.append(i, document.createTextNode(s === T.slot ? (G.names[s] || '나') + ' (나)' : (G.names[s] || '?'))); box.append(d); }
+    for (const s of T.slots) { const g = T.ghosts[s], d = el('div', 'mate' + (s !== T.slot && !g.present ? ' off' : '') + ((s === T.slot ? me.fin : g.rep && g.rep.fin && g.rep.sr === T.sr()) ? ' fin' : '')); const i = el('i'); i.style.background = RD.COL[s % 6]; d.append(i, document.createTextNode(s === T.slot ? (G.solo ? '나' : (G.names[s] || '') + ' (나)') : (G.names[s] || '?'))); box.append(d); }
   }
   // 투표
   const v = T.votes(), hv = $('h-vote');
@@ -171,7 +267,7 @@ function hud(now) {
   else if (TS.ph === YC.PH_READY) {
     const n = TS.stage === 0 && !G.solo ? Math.ceil(TS.cd) : 0; okey = 'r' + TS.stage + ':' + TS.run + ':' + n;
     html = '<div class="t1">STAGE ' + (TS.stage + 1) + ' · ' + def.name + (T.df ? ' <span class="hard">하드</span>' : '') + '</div>' + (n ? '<div class="n">' + n + '</div>' : '') + '<div class="t2">' + def.sub + '</div>';
-  } else if (TS.ph === YC.PH_CLEAR) { okey = 'c' + TS.stage; html = '<div class="t1">클리어!</div><div class="t2">' + fmt(TS.cl[TS.stage]) + (TS.sk[TS.stage] ? ' (넘김)' : '') + '</div>'; }
+  } else if (TS.ph === YC.PH_CLEAR) { okey = 'c' + TS.stage; html = '<div class="t1">클리어!</div><div class="t2">' + fmt(TS.cl[TS.stage]) + (TS.sk[TS.stage] ? ' (넘김)' : '') + (G.solo ? training.split(TS.stage) : '') + '</div>'; }
   else if (TS.ph === YC.PH_DONE) {
     okey = 'd' + (G.rank ? G.rank.map(r => r.join('.')).join('|') : '');
     html = '<div class="t1">완주!</div><div class="panel"><div class="big">합계 ' + fmt(T.total(now)) + '</div>' + rankHtml(G.rank, G.myTeam, T.stages.length) + (G.solo ? '' : '<p class="msg">다른 팀이 끝날 때까지 응원해 주세요!</p>') + '</div>';
@@ -179,7 +275,7 @@ function hud(now) {
   if (okey !== G.okey) {
     if (TS.ph === YC.PH_READY && okey.split(':')[2] !== '0' && G.okey.charAt(0) === 'r') A.play('tick');
     G.okey = okey; const ov = $('h-over');
-    if (html === null) ov.hidden = true; else { ov.hidden = false; $('h-obox').innerHTML = html; if (TS.ph === YC.PH_DONE && G.solo) { const b = el('button', 'btn green', '처음으로'); b.onclick = () => { if (G.onQuit) G.onQuit(); }; $('h-obox').querySelector('.panel').append(b); } }
+    if (html === null) ov.hidden = true; else { ov.hidden = false; $('h-obox').innerHTML = html; if (TS.ph === YC.PH_DONE && G.solo) training.results(T, $('h-obox')); }
   }
 }
 /* 순위표 (rk: [[팀, 깬 수, 합계ms, 완주, 지금 스테이지, 팀원 이름들], ...]) */
@@ -195,24 +291,8 @@ function rankHtml(rk, mine, total) {
 function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
 /* ═══════════════════ 혼자 연습 ═══════════════════ */
-function soloStart(stages) {
-  A.play('ui'); const nAI = +store.get('yc-ai', '3'), df = +store.get('yc-diff', '0') === 1 ? 1 : 0, quit = () => { stopGame(); show('s-solo'); };
-  if (nAI > 0 && window.YCPractice) window.YCPractice.start({ stages: stages, nAI: nAI, df: df, onQuit: quit, startGame: o => startGame(Object.assign({ solo: true }, o)) });
-  else startGame({ slot: 0, slots: [0], stages: stages, solo: true, first: true, names: { 0: '나' }, onQuit: quit, seed: 1 + Math.floor(Math.random() * 999999), df: df });
-}
-(function () {
-  const box = $('solo-list'); let no = 0;
-  YC.packs.forEach(pk => {                                                                   // 편별로 묶어 보여 준다. 고른 스테이지부터 그 편의 끝까지 이어서 한다
-    box.append(el('h3', 'pk', pk.name + ' 편'));
-    pk.ids.forEach((id, j) => { const d = YC.build(id), b = el('button', 'stg'); b.append(el('b', null, (++no) + '. ' + d.name), el('small', null, d.sci)); b.onclick = () => soloStart(pk.ids.slice(j)); box.append(b); });
-  });
-  const ai = $('solo-ai'), paint = () => { ai.textContent = ''; for (let k = 0; k <= 5; k++) { const c = el('button', 'chk' + (+store.get('yc-ai', '3') === k ? ' on' : ''), k ? k + '명' : '없이'); c.onclick = () => { store.set('yc-ai', String(k)); A.play('ui'); paint(); }; ai.append(c); } };
-  paint();
-  const dfb = $('solo-diff'), paintD = () => { dfb.textContent = ''; YC.DIFF.forEach((nm, k) => { const c = el('button', 'chk' + (+store.get('yc-diff', '0') === k ? ' on' : '') + (k ? ' hd' : ''), nm); c.onclick = () => { store.set('yc-diff', String(k)); A.play('ui'); paintD(); }; dfb.append(c); }); };
-  paintD();
-  $('b-solo').onclick = () => { A.play('ui'); show('s-solo'); };
-  $('b-solo-all').onclick = () => soloStart(YC.packs[0].ids.slice());
-})();
+const training = window.YCTraining({ $, el, fmt, store, show, clock, startGame, stopGame });
+const soloStart = training.start;
 
 /* ═══════════════════ 학생 ═══════════════════ */
 const S = { on: false, id: '', name: '', code: '', room: null, joined: false, run: -1, playTeam: -1, playSlot: -1, hello: 0, subs: [], slotKey: '', hiAt: 0, meshWant: '', meshNow: '', meshAt: 0 };
@@ -236,6 +316,12 @@ $('b-enter').onclick = () => {
 $('b-leave').onclick = () => leaveRoom();
 $('b-end-back').onclick = () => leaveRoom();
 function joinRoom(name, code) {
+  if (qs.has('room') && qs.get('room') !== code) {
+    const url = new URL(location.href);
+    url.searchParams.set('room', code);
+    qs.set('room', code);
+    history.replaceState(null, '', url);
+  }
   S.name = name; S.code = code; S.id = store.get('yc-id-' + code, '') || Net.newId(); store.set('yc-id-' + code, S.id); store.set('yc-name', name);
   S.room = null; S.joined = false; S.run = -1; S.playTeam = -1; S.on = true; S.subs = []; S.meshWant = S.meshNow = '';
   JS.set({ code: code, name: name, at: Date.now() }); if (BC) BC.postMessage({ t: 'join', code: code, id: S.id, tab: TAB });
@@ -262,6 +348,7 @@ function studentMsg(ch, d) {
   if (!G.on || !G.team || ch.charCodeAt(0) !== 116) return;
   const a = ch.split('/'); if (a.length !== 3 || +a[0].slice(1) !== S.playTeam) return;
   if (a[2] === 'p') G.team.onPlayer(+a[1], d, performance.now()); else if (a[2] === 'w') G.team.onWorld(+a[1], d, performance.now());
+  else if (a[2] === 's') window.YCSignals.receive(G, +a[1], d);
 }
 function onRoom(d) {
   if (!Array.isArray(d.pl)) return;
@@ -410,13 +497,46 @@ function hostView() {
   if (H.ph === 'lobby') hostLobby(); else if (H.ph === 'play') hostPlayUi(); else hostEndUi();
 }
 function hostNetText() { const st = Net.status(); return st.up ? '중계 서버 연결됨 ' + st.up + '/' + st.total + (st.via ? ' · ' + st.via + (st.rtt ? ' ' + st.rtt + 'ms' : '') : '') + (st.sigOnly ? ' (느린 통로만 연결됨: 움직임이 끊겨 보일 수 있어요)' : '') : (st.slow ? '⚠ 중계 서버에 연결되지 않습니다. 학교 방화벽이 막고 있을 수 있어요. 다른 통신망(핫스팟 등)에서 다시 해 보세요.' : '중계 서버에 연결하는 중…'); }
+// 코드는 브라우저에서 만들고, 초대 주소에는 방 번호만 넣는다.
+function invite(code) {
+  const button = $('hc-qr'), link = new URL(location.pathname, location.href);
+  link.searchParams.set('room', code);
+  if (button.dataset.link === link.href) return;
+  button.dataset.link = link.href;
+  const qr = window.qrcode(0, 'M'); qr.addData(link.href); qr.make();
+  button.innerHTML = qr.createSvgTag({ cellSize: 6, margin: 24, scalable: true });
+  $('qr-large').replaceChildren(button.firstElementChild.cloneNode(true));
+  $('qr-modal').querySelector('h2').textContent = '방 코드 ' + code;
+}
+$('hc-qr').onclick = () => $('qr-modal').showModal();
+$('qr-close').onclick = () => $('qr-modal').close();
+$('hc-copy').onclick = async () => {
+  const link = $('hc-qr').dataset.link;
+  try {
+    await navigator.clipboard.writeText(link);
+    $('hc-copy').textContent = '복사했어요!';
+    setTimeout(() => { $('hc-copy').textContent = '참가 링크 복사'; }, 1800);
+  } catch { prompt('이 주소를 복사해 주세요.', link); }
+};
 function hostLobby() {
-  $('hc-code').textContent = H.code;
+  $('hc-code').textContent = H.code; invite(H.code);
+  $('hc-summary').textContent = H.players.size + '명 참가 · ' + H.stages.length + '개 스테이지';
   $('hc-url').textContent = location.host + location.pathname.replace(/index\.html$/, '');
   $('hc-net').textContent = hostNetText() + ' · 들어온 학생 ' + H.players.size + '명';
   const T = H.players.size ? Math.max(...[...H.players.values()].map(p => p.team)) + 1 : teamCount();
   $('hc-tn').textContent = String(T);
   $('hc-start').disabled = !H.players.size;
+  const courses = $('course-sets');
+  courses.replaceChildren();
+  const groups = [['힘과 운동', YC.order.slice(0, 5)], ['전기·열·빛', YC.order.slice(5, 10)], ['하늘', YC.packs[1].ids], ['전체', YC.order]];
+  for (const [label, ids] of groups) {
+    const selected = H.stages.length === ids.length && ids.every(id => H.stages.includes(id));
+    const b = el('button', selected ? 'active' : '', label);
+    b.setAttribute('aria-pressed', selected);
+    b.title = ids.map(id => YC.build(id).name).join(' · ');
+    b.onclick = () => { H.stages = ids.slice(); H.dirty = true; A.play('ui'); hostBeat(); };
+    courses.append(b);
+  }
   const cs = $('hc-stages'); cs.textContent = ''; let no = 0;
   YC.packs.forEach((pk, pi) => {                                                             // 편 이름을 누르면 그 편을 통째로 넣거나 뺀다
     if (pi) cs.append(el('span', 'brk'));
@@ -511,24 +631,20 @@ function hostEndUi() {
   const top = (idx, min) => { let b = null; for (const x of st) if (x.s[idx] >= min && (!b || x.s[idx] > b.s[idx])) b = x; return b; };
   [[0, 3, '💪 영차왕', x => '상자를 ' + x.s[0].toFixed(0) + '초 동안 밀었어요'], [3, 3, '🪜 든든한 받침', x => '친구를 ' + x.s[3].toFixed(0) + '초 동안 머리에 이고 있었어요'], [2, 2, '💦 풍덩왕', x => x.s[2] + '번 빠졌어요'], [1, 1.5, '🐸 청개구리', x => x.s[1].toFixed(0) + '초 동안 반대로 밀었어요'], [4, 1.5, '🛋 무임승차', x => '친구들이 미는 상자 위에 ' + x.s[4].toFixed(0) + '초 동안 타고 있었어요']]
     .forEach(a => { const x = top(a[0], a[1]); if (!x) return; const d = el('div', 'aw'); d.append(el('b', null, a[2] + '  '), document.createTextNode(x.name + ' (' + teamName(x.team) + ') — ' + a[3](x))); aw.append(d); });
-  const did = id => H.stages.indexOf(id) >= 0, L = [];
-  if (YC.packs[0].ids.some(did)) L.push(
-    '· <b>알짜힘</b>: 같은 방향으로 민 힘은 더해지고, 반대로 민 힘은 그만큼 빠진다. 합쳐서 0이면 꿈쩍도 안 한다.',
-    '· <b>마찰력</b>: 거친 모래 위나 무거울수록(위에 올라타면) 크고, 얼음 위에서는 작아서 계속 미끄러진다.',
-    '· <b>무게(중력)</b>: 시소는 무거운 쪽이 내려가고, 받침점에서 멀리 설수록 더 크게 작용한다.',
-    '· <b>탄성력</b>: 용수철은 많이 눌릴수록 되돌아가려는 힘이 크다. 그래서 다 같이 눌렀다 한 번에 놓아야 높이 튄다.',
-    '· <b>부력</b>: 뗏목은 실은 무게만큼 더 잠긴다. 가벼우면 높이 뜨고, 너무 무거우면 가라앉는다.');
-  if (did('dusk')) L.push('· <b>낮과 밤</b>: 지구가 하루에 한 바퀴 스스로 돌아(자전) 낮과 밤이 바뀐다. 별은 낮에도 그 자리에 떠 있지만 햇빛에 가려 보이지 않는다.');
-  if (did('ride')) L.push('· <b>별의 일주 운동</b>: 별은 동쪽에서 떠서 남쪽 하늘을 지나 서쪽으로 진다. 1시간에 15°씩 움직여, 뜬 지 6시간 뒤에 가장 높이 오고(남중) 12시간 뒤에 진다. 그래서 해 질 때 뜬 별이 해 뜰 때 진다.');
-  if (did('polar')) L.push('· <b>북쪽 하늘</b>: 별은 북극성을 중심으로 시계 반대 방향으로 1시간에 15°씩 돈다. 북두칠성 국자 끝 두 별을 이으면 북극성을 가리키고, 그 방향으로 시각을 읽을 수 있다.');
-  $('he-sci').innerHTML = '<b>오늘 몸으로 해 본 것</b><br>' + L.join('<br>');
+  const notes = $('he-sci');
+  notes.replaceChildren(el('b', null, '오늘 만난 과학 원리'));
+  const played = H.stages.filter((id, i) => i === 0 || (H.final || []).some(r => r[4] >= i || r[1] > i));
+  for (const id of played) {
+    const d = YC.build(id), p = el('p');
+    p.append(el('b', null, d.sci + '  '), document.createTextNode(window.YCGuide[id].science));
+    notes.append(p);
+  }
 }
 
 /* ═══════════════════ 시작 ═══════════════════ */
-(function logo() { const c = $('logo-cv'); let t0 = performance.now(); (function loop() { if ($('s-title').classList.contains('on')) RD.logo(c, (performance.now() - t0) / 1000); requestAnimationFrame(loop); })(); })();
 (function () {
   const j = JS.get();
-  if (j && /^\d{4}$/.test(j.code || '') && j.name && Date.now() - j.at < 3 * 3600 * 1000) { joinRoom(j.name, j.code); return; }
+  if (j && (!qs.get('room') || qs.get('room') === j.code) && /^\d{4}$/.test(j.code || '') && j.name && Date.now() - j.at < 3 * 3600 * 1000) { joinRoom(j.name, j.code); return; }
   if (/^\d{4}$/.test(qs.get('room') || '')) { $('in-code').value = qs.get('room'); $('in-name').value = store.get('yc-name', ''); show('s-join'); }
 })();
 fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(r => r.json()).then(j => { if (j && j.v > YC.VERSION) freshReload(); }).catch(() => {});

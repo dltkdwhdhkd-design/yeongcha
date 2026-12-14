@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 624 207" fill="none" stroke-linejoin="round" stroke-linecap="round">
+  <defs>
+    <g id="yeong">
+      <ellipse cx="28" cy="31" rx="26" ry="25"/><path d="M67 16h29M67 46h29M96 1v60"/>
+      <ellipse cx="55" cy="98" rx="40" ry="23"/>
+    </g>
+    <g id="cha">
+      <path d="M24 2h27M4 36h67M39 39Q38 80 1 106M34 67L68 105M96 4v117M97 56h20"/>
+    </g>
+    <g id="left">
+      <use xlink:href="#yeong" transform="translate(33 51) rotate(-9 48 61)"/>
+      <use xlink:href="#cha" transform="translate(157 35) rotate(-4 48 61)"/>
+    </g>
+    <g id="right">
+      <use xlink:href="#yeong" transform="translate(305 39) rotate(4 48 61)"/>
+      <use xlink:href="#cha" transform="translate(431 26) rotate(-5 48 61)"/>
+    </g>
+    <g id="ex"><path d="M584 32l-13 67M565 140v1"/></g>
+    <g id="text"><use xlink:href="#left"/><use xlink:href="#right"/><use xlink:href="#ex"/></g>
+  </defs>
+  <use xlink:href="#text" stroke="#195380" opacity=".38" stroke-width="55" y="13"/>
+  <use xlink:href="#text" stroke="#fffef7" stroke-width="55" y="6"/>
+  <use xlink:href="#text" stroke="#182346" stroke-width="42" y="9"/>
+  <use xlink:href="#text" stroke="#182346" stroke-width="41" />
+  <g stroke-width="26">
+    <use xlink:href="#left" stroke="#80c5ed"/><use xlink:href="#right" stroke="#ef8323"/><use xlink:href="#ex" stroke="#d1374c"/>
+  </g>
+  <g stroke-width="23" transform="translate(0 -5)">
+    <use xlink:href="#left" stroke="#fffdf4"/><use xlink:href="#right" stroke="#ffda32"/><use xlink:href="#ex" stroke="#ff6556"/>
+  </g>
+  <path d="M320 59q2-13 16-17M320 127q3-12 18-14M451 20l25-2M434 56l14-2M523 16v8" stroke="#fff7a0" stroke-width="5"/>
+  <path d="M583 21l-5 23M564 130l-3 3" stroke="#ffe1c6" stroke-width="5"/>
+</svg>
