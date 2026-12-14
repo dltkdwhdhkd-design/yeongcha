@@ -57,6 +57,12 @@ P.deliver = function (from, ch, d) {
   const at = P.now(), s = JSON.stringify(d);
   for (let j = 0; j < P.teams.length; j++) if (j !== from) P.q.push({ at: at, to: j, from: from, ch: ch, d: s });
 };
+// 0번 안내자만 막다른 상황을 알아내기도 한다. 일반 오류가 먼저 나도 진행 불가 판정을 놓치지 않는다.
+function drive(b, now) {
+  b.drive();
+  if (!b.err || (P.err && (P.fatal || !b.err.fatal))) return;
+  P.err = b.err.message; P.errT = now; P.fatal = !!b.err.fatal;
+}
 /* app.js가 매 틱, 사람의 팀을 계산하기 전에 부른다 */
 P.step = function (now) {
   if (!P.on) return;
@@ -70,13 +76,12 @@ P.step = function (now) {
   // 스테이지가 바뀌거나 처음부터 다시 하면 대본을 새로 건다
   const H = P.teams[0], key = H.TS.stage + ':' + H.TS.run;
   if (key !== P.key && H.W) { P.key = key; P.err = ''; P.fatal = false; const sc = AI.scripts[H.stages[H.TS.stage]]; if (sc) sc(P.sim); for (let s = 1; s < P.teams.length; s++) P.teams[s].me.vote = 0; }
-  P.bots[0].drive();
+  drive(P.bots[0], now);
   for (let s = 1; s < P.teams.length; s++) {
     const tm = P.teams[s], b = P.bots[s];
-    b.drive();
-    if (b.err && !P.err) { P.err = b.err.message; P.errT = now; P.fatal = !!b.err.fatal; }
-    if (P.fatal && P.err) H.me.vote = 1;                                                    // 더는 깰 수 없게 꼬였다: 나 대신 ↺를 눌러 다 같이 처음부터
-    tm.me.vote = P.err || H.me.vote ? 1 : 0;                                               // 내가 ↺를 누르거나 AI가 길을 잃으면 다 같이 처음부터
+    drive(b, now);
+    if (P.fatal) H.me.vote = 1; // 투표가 과반이 될 때까지 유지한다.
+    tm.me.vote = H.me.vote;    // 일반적인 길 찾기 실패는 사용자가 직접 ↺를 누를 때까지 기다린다.
     tm.tick(b.inp, 1 / 60, now);
     tm.ev.length = 0;
     for (const m of tm.out) if (m[0] !== 'v') P.deliver(s, m[0], m[1]);

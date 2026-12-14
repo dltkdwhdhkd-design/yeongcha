@@ -119,13 +119,29 @@ Link.prototype.close = function () { this.dead = true; clearInterval(this.timer)
 
 /* ───────── 방 하나에 대한 통신 ───────── */
 const Net = { links: [], base: '', id: '', onMsg: null, onState: null, db: '', seen: new Map(), q: 0, opened: 0, stat: { in: 0, out: 0 } };
+// 서로 다른 중계 서버에서 늦게 도착한 대기실 안내나 입장 인사가 최신 상태를 되돌리지 않게 한다.
+// 기기마다 시계가 다르므로 같은 보낸 사람의 방 안내(h) 또는 입퇴장(c)끼리만 비교한다.
+const latest = new Map();
+let lastOrder = 0;
+function isRoomState(ch, d) {
+  return d && ((ch === 'h' && d.t === 'room') || (ch === 'c' && (d.t === 'hi' || d.t === 'bye')));
+}
+function nextOrder() {
+  // 한 번에 여러 번 보낼 수 있다. 같은 탭을 새로 고친 뒤에도 이전 번호보다 커야 한다.
+  if (!lastOrder) {
+    try { const n = Number(root.sessionStorage.getItem('yc-order')); if (Number.isSafeInteger(n)) lastOrder = n; } catch {}
+  }
+  lastOrder = Math.max(Date.now() * 1000, lastOrder + 1);
+  try { root.sessionStorage.setItem('yc-order', String(lastOrder)); } catch {}
+  return lastOrder;
+}
 Net.open = function (code, id, onMsg, onState) {
   Net.close();
   Net.base = PFX + code + '/'; Net.id = id; Net.onMsg = onMsg; Net.onState = onState || function () {}; Net.db = ''; Net.q = Math.floor(Date.now() / 100) % 1e8; Net.opened = Date.now();
   Net.links = BROKERS.map(b => new Link(b[0], b[1], b[2], b[3], b[4], Net.recv, function () { Net.onState(); }));
   if (RTC_ON) Net.sub('s/' + id);                                                            // 직접 연결 안내를 받는 곳
 };
-Net.close = function () { Net.mesh([]); for (const l of Net.links) l.close(); Net.links = []; Net.seen.clear(); Net.base = ''; Net.offers = {}; };
+Net.close = function () { Net.mesh([]); for (const l of Net.links) l.close(); Net.links = []; Net.seen.clear(); latest.clear(); Net.base = ''; Net.offers = {}; };
 Net.recv = function (topic, pay) {
   if (topic.indexOf(Net.base) !== 0 || pay.length > 60000) return;
   const ch = topic.slice(Net.base.length);
@@ -134,6 +150,14 @@ Net.recv = function (topic, pay) {
   Net.stat.in++;
   if (Array.isArray(m) || m.f === undefined) { Net.onMsg(ch, m, ''); return; }                 // 팀 안 상태: 겹침은 받는 쪽이 순번으로 거른다
   if (m.f === Net.id) return;
+  if (isRoomState(ch, m.d) && Number.isSafeInteger(m.order)) {
+    const sender = ch + ':' + m.f;
+    if (latest.has(sender) && m.order <= latest.get(sender)) return;
+    latest.set(sender, m.order);
+    if (latest.size > 512) latest.delete(latest.keys().next().value);
+    Net.onMsg(ch, m.d, m.f);
+    return;
+  }
   const key = m.f + ':' + m.q;                                                               // 여러 서버로 온 같은 메시지는 한 번만
   if (Net.seen.has(key)) return;
   Net.seen.set(key, 1); if (Net.seen.size > 3000) { let k = 0; for (const x of Net.seen.keys()) { Net.seen.delete(x); if (++k > 1500) break; } }
@@ -149,7 +173,13 @@ Net.dataLink = function () {
   return best;
 };
 /* 방 안내·입장 (모든 서버로) */
-Net.say = function (ch, d) { const b = enc.encode(JSON.stringify({ f: Net.id, q: ++Net.q, d: d })); let n = 0; for (const l of Net.links) if (l.raw(Net.base + ch, b)) n++; Net.stat.out += n; return n; };
+Net.say = function (ch, d) {
+  const m = { f: Net.id, q: ++Net.q, d: d };
+  if (isRoomState(ch, d)) m.order = nextOrder();
+  const b = enc.encode(JSON.stringify(m));
+  let n = 0; for (const l of Net.links) if (l.raw(Net.base + ch, b)) n++;
+  Net.stat.out += n; return n;
+};
 /* 게임 상태 (한 곳으로). env가 참이면 보낸 사람 표시를 붙인다 */
 Net.send = function (ch, d, env) { const l = Net.dataLink(); if (!l) return false; Net.stat.out++; return l.raw(Net.base + ch, enc.encode(JSON.stringify(env ? { f: Net.id, q: ++Net.q, d: d } : d))); };
 Net.status = function () {

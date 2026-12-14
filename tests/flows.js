@@ -19,7 +19,14 @@ function broker() {
   const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-features=WebRtcHideLocalIpsWithMdns', '--allow-loopback-in-peer-connection'] });
   const errors = [], results = [];
   const check = (name, ok, extra) => { results.push([name, !!ok]); console.log((ok ? '  통과  ' : '  실패  ') + name + (extra ? '  ' + extra : '')); };
-  const open = async (who, w, h) => { const p = await (await browser.newContext({ viewport: { width: w || 640, height: h || 360 } })).newPage(); p.on('pageerror', e => { errors.push(who + ': ' + e.message); console.log('  [오류] ' + who + ': ' + e.message); }); p.on('dialog', d => d.accept()); await p.goto(url); return p; };
+  let closing = false;
+  const open = async (who, w, h) => {
+    const p = await (await browser.newContext({ viewport: { width: w || 640, height: h || 360 } })).newPage();
+    p.on('pageerror', e => { errors.push(who + ': ' + e.message); console.log('  [오류] ' + who + ': ' + e.message); });
+    p.on('dialog', d => d.accept().catch(e => { if (!closing) errors.push(who + ': ' + e.message); }));
+    await p.goto(url);
+    return p;
+  };
   const join = async (p, name, code) => { await p.click('#b-join'); await p.fill('#in-name', name); await p.fill('#in-code', code); await p.click('#b-enter'); };
   const st = p => p.evaluate(() => { const A = window.YCApp, G = A.G, T = G.team; return { scr: document.querySelector('.scr.on').id, on: G.on, slot: T ? T.slot : -1, ph: T ? T.TS.ph : -1, stage: T ? T.TS.stage : -1, n: T ? T.TS.n : 0, anchor: T ? T.anchor : false, ep: T ? T.seenEp : 0, x: T ? T.me.x : 0, cl: T ? T.TS.cl.slice() : [], sk: T ? T.TS.sk.slice() : [], ghosts: T ? Object.keys(T.ghosts).map(k => ({ s: +k, vis: T.ghosts[k].vis, x: Math.round(T.ghosts[k].x) })) : [], direct: window.YCNet.status().direct }; });
   const until = async (fn, ms, step) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > (ms || 8000)) return null; await sleep(step || 200); } };
@@ -116,6 +123,7 @@ function broker() {
 
   const bad = results.filter(r => !r[1]).length;
   console.log('\n통과 ' + (results.length - bad) + ' / 실패 ' + bad);
+  closing = true;
   await browser.close(); web.close(); mq.close();
   process.exit(bad ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

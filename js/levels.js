@@ -99,11 +99,13 @@ S.ice = (R, M) => {
   L.fill(43, 0, 44, 6);
   L.add({ type: 'door', x: X(43) + 8, y: X(7), w: 48, h: 64, link: [b], fast: true });
   // C. 얼음 위 가시 구덩이: 미끄러워서 멈추기 어렵다. 달려가며 뛰어 넘는다
-  L.add({ type: 'flag', x: X(46), y: X(9), idx: 2 });
   L.fill(48, 9, 71, 9, 'I');
   let gaps;
   if (H) { const g1 = R.i(50, 52, 51), g2 = g1 + R.i(5, 6, 5), g3 = g2 + R.i(5, 6, 6); gaps = [g1, g2, g3, g3 + R.i(5, 6, 5)]; }   // 하드: 구덩이 넷
   else gaps = R.on ? [R.i(51, 54), R.i(59, 61), R.i(66, 68)] : [53, 59, 65];
+  // 6번째 친구가 복귀할 때 몸의 중심은 깃발에서 147px 오른쪽이다.
+  // 문을 지난 자리에서 시작하고 첫 구덩이까지 152px 이상 남겨 둔다.
+  L.add({ type: 'flag', x: Math.min(X(46), X(gaps[0]) - 152), y: X(9), idx: 2 });
   for (const g of gaps) { L.fill(g, 9, g + 1, 9, ' '); L.fill(g, 10, g + 1, 10, '^'); }
   L.add({ type: 'flag', x: X(73), y: X(9), idx: 3 });
   // D. 얼음 위 단추(사람)를 밟고 있는 동안 문이 열린다. 미끄러워서 단추 위에 멈춰 서기도 어렵다.

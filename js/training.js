@@ -13,21 +13,28 @@ window.YCTraining = function ({ $, el, fmt, store, show, clock, startGame, stopG
   }
   // AI 수·난이도에 따라 풀이가 달라지므로 다른 조건끼리 기록을 비교하지 않는다.
   function recordKey(id, n, df, daily) { return ['yc-best', daily ? 'day' : id, n, df].join(':'); }
-  function best(id, n, df, day) {
+  function readRecord(key) {
     try {
-      const r = JSON.parse(store.get(recordKey(id, n, df, day), 'null'));
-      return r && r.id === id && r.day === day && Number.isInteger(r.ms) && r.ms > 0 ? r.ms : 0;
-    } catch { return 0; }
+      const r = JSON.parse(store.get(key, 'null'));
+      return r && Number.isInteger(r.day) && Number.isInteger(r.ms) && r.ms > 0 ? r : null;
+    } catch { return null; }
+  }
+  function best(id, n, df, day) {
+    const r = readRecord(recordKey(id, n, df, day));
+    return r && r.id === id && r.day === day ? r.ms : 0;
   }
   let run = null;
   function record(T) {
     if (!run) return;
     const index = T.TS.stage, id = T.stages[index], ms = T.TS.cl[index];
     if (!ms || run.rows[index] || T.TS.sk[index]) return;
-    const { n, df, day } = run, old = best(id, n, df, day);
-    const improved = !old || ms < old;
-    if (improved) store.set(recordKey(id, n, df, day), JSON.stringify({ id, day, ms }));
-    run.rows[index] = { id, ms, old, improved };
+    const { n, df, day } = run, key = recordKey(id, n, df, day), previous = readRecord(key);
+    // 자정 전에 멈춘 판을 뒤늦게 마쳐도 다른 탭에서 세운 오늘 기록을 덮어쓰지 않는다.
+    const expired = day > 0 && (day < today().day || (previous && previous.day > day));
+    const old = previous && previous.id === id && previous.day === day ? previous.ms : 0;
+    const improved = !expired && (!old || ms < old);
+    if (improved) store.set(key, JSON.stringify({ id, day, ms }));
+    run.rows[index] = { id, ms, old, improved, expired };
   }
   function split(index) {
     const row = run && run.rows[index];
@@ -53,12 +60,12 @@ window.YCTraining = function ({ $, el, fmt, store, show, clock, startGame, stopG
   function results(T, root) {
     if (!run) return;
     const panel = root.querySelector('.panel'), title = root.querySelector('.t1');
-    if (run.day) title.textContent = '오늘의 도전 성공!';
+    if (run.day) title.textContent = run.rows[0]?.expired ? '도전 성공!' : '오늘의 도전 성공!';
     const rows = el('div', 'splits');
     for (const row of run.rows) {
       if (!row) continue;
       const p = el('div', 'split');
-      const label = row.improved ? (row.old ? '신기록' : '첫 완주') : '최고 ' + fmt(row.old);
+      const label = row.expired ? '지난 도전' : row.improved ? (row.old ? '신기록' : '첫 완주') : '최고 ' + fmt(row.old);
       p.append(el('span', null, YC.build(row.id).name), el('small', row.improved ? 'record' : '', label), el('b', null, fmt(row.ms)));
       rows.append(p);
     }

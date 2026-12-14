@@ -114,7 +114,8 @@ function startGame(o) {
   stopGame();
   G.offset = 0; G.tipUntil = 0; G.progressKey = ''; G.hudT = -1000;
   G.solo = !!o.solo; G.names = o.names || {}; G.send = o.send || null; G.myTeam = o.team | 0; G.onQuit = o.onQuit || null; G.practice = o.practice || null; G.errShown = '';
-  G.team = new YC.Team({ slot: o.slot, slots: o.slots, stages: o.stages, build: YC.build, team: o.team | 0, spect: !o.solo, late: !!o.late, seed: o.seed | 0, df: o.df | 0, seq0: Math.floor(Date.now() / 50) % 100000000 });
+  // 직접 연결에서는 1초에 30개 이상 보낼 수 있다. 재접속한 탭은 마지막 전송 번호보다 큰 값으로 시작한다.
+  G.team = new YC.Team({ slot: o.slot, slots: o.slots, stages: o.stages, build: YC.build, team: o.team | 0, spect: !o.solo, late: !!o.late, seed: o.seed | 0, df: o.df | 0, seq0: Date.now() });
   if (o.solo) { G.team.cd0 = 1.4; G.rank = null; }
   if (o.restore) G.team.restore(o.restore, performance.now());
   G.snapKey = o.snapKey || null; G.snapT = 0;
@@ -152,8 +153,8 @@ function tick(now) {
   inp.j = j; inp.jp = G.taps.j || (j && !G.pj) ? 1 : 0; inp.en = k.en || t.en || G.taps.en ? 1 : 0;
   G.pj = j; G.taps.j = G.taps.en = false;
   if (G.bot) G.bot(inp);                                                                    // 시험용: 봇이 대신 누른다
-  if (G.practice) G.practice.step(now);                                                     // 혼자 연습: AI 친구들의 게임을 같이 돌린다
   T.me.vote = now < G.voteUntil ? 1 : 0;
+  if (G.practice) G.practice.step(now);                                                     // 연습 중 진행 불가 시 안내자도 재시작에 투표한다
   if (!G.solo && now - G.rttT > 1000) {                                                     // 통신 길에 맞춰 보내는 빠르기를 정한다
     G.rttT = now; const st = Net.status(), dir = st.want > 0 && st.direct >= st.want;
     let gd = 0, gn = 0; for (const s in T.ghosts) { const g = T.ghosts[s]; if (g && g.present && g.st.buf.length) { gd += g.st.delay; gn++; } }
@@ -161,7 +162,7 @@ function tick(now) {
     G.rtt = st.rtt || 0; T.selfDelay = dir ? 20 : Math.min(400, G.rtt); T.pIvl = dir ? 33 : 66; T.wIvl = dir ? 50 : 83; T.vIvl = 250;   // 직접 연결이면 초당 30번
   }
   T.tick(inp, 1 / 60, now);
-  if (G.snapKey && now - G.snapT > 1000 && (T.heard || T.anchor)) { G.snapT = now; SNAP.set(Object.assign({ at: Date.now(), s: T.snap(now) }, G.snapKey)); }   // 새로 고침 대비
+  if (G.snapKey && now - G.snapT > 1000) saveProgress(now);
   for (const e of T.ev) onEvent(e, now, T);
   T.ev.length = 0;
   if (G.send) for (const m of T.out) G.send(m[0], m[1]);
@@ -191,7 +192,7 @@ function onEvent(e, now, T) {
     case 'clear': A.play('clear'); if (G.solo) training.record(T); break;
     case 'done': A.play('done'); break;
     case 'stage':
-      G.tipUntil = 0; G.progressKey = '';
+      G.tipUntil = 0; G.progressKey = ''; G.errShown = '';
       R.cam.set = false; R.fx.length = 0; G.voteUntil = 0;
       if (e[2]) { toast('누가 빠졌어요! 다 같이 깃발부터 다시'); A.play('die'); }
       else if (e[1] === G.stageSeen) toast('처음부터 다시!');
@@ -299,6 +300,14 @@ const S = { on: false, id: '', name: '', code: '', room: null, joined: false, ru
 const TAB = Net.newId(), BC = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('yeongcha') : null;
 const JS = { get() { try { return JSON.parse(sessionStorage.getItem('yc-join') || 'null'); } catch (e) { return null; } }, set(v) { try { if (v) sessionStorage.setItem('yc-join', JSON.stringify(v)); else sessionStorage.removeItem('yc-join'); } catch (e) {} } };
 const SNAP = { get() { try { return JSON.parse(sessionStorage.getItem('yc-snap') || 'null'); } catch (e) { return null; } }, set(v) { try { if (v) sessionStorage.setItem('yc-snap', JSON.stringify(v)); else sessionStorage.removeItem('yc-snap'); } catch (e) {} } };
+function saveProgress(now) {
+  const T = G.team;
+  if (!G.on || !G.snapKey || !T || !(T.heard || T.anchor)) return;
+  G.snapT = now;
+  SNAP.set({ ...G.snapKey, at: Date.now(), s: T.snap(now) });
+}
+// 정기 저장 사이에 새로고침해도 방금 통과한 깃발과 카운트다운을 보존한다.
+window.addEventListener('pagehide', () => saveProgress(clock()));
 if (BC) BC.onmessage = e => {                                                               // 같은 기기의 다른 탭에서 같은 방에 또 들어오면 이 탭은 물러난다
   const m = e.data; if (!m || m.t !== 'join' || !S.on || m.code !== S.code || m.id !== S.id || m.tab === TAB) return;
   S.on = false; clearInterval(S.hello); stopGame(); Net.close(); JS.set(null); show('s-title'); setTimeout(() => alert('다른 탭에서 같은 방에 들어와서 이 탭은 나갔어요.'), 50);
@@ -388,7 +397,9 @@ function beginPlay(d, me, mates) {
   subMates(me, mates);
   const slots = mates.map(p => p[3]), names = {}; mates.forEach(p => { names[p[3]] = p[1]; });
   const team = me[2], slot = me[3], sn = SNAP.get();
-  const df = d.df === 1 ? 1 : 0, restore = sn && sn.ver === YC.VERSION && sn.code === S.code && sn.run === d.run && (sn.df | 0) === df && sn.team === team && sn.slot === slot && Date.now() - sn.at < 180000 ? sn.s : null;
+  // v15와 v16은 스테이지 순서와 장치 저장 형식이 같다. 배포 중 갱신된 탭에도 적용한다.
+  const compatible = sn && (sn.ver === YC.VERSION || (YC.VERSION === 16 && sn.ver === 15));
+  const df = d.df === 1 ? 1 : 0, restore = compatible && sn.code === S.code && sn.run === d.run && (sn.df | 0) === df && sn.team === team && sn.slot === slot && Date.now() - sn.at < 180000 ? sn.s : null;
   startGame({ slot: slot, slots: slots, stages: d.st, team: team, names: names, first: (d.age | 0) < 6000 && slot === Math.min.apply(null, slots),
     late: !!restore || (d.age | 0) >= 6000, restore: restore, seed: d.run | 0, df: df, snapKey: { ver: YC.VERSION, code: S.code, run: d.run, df: df, team: team, slot: slot },
     send: (type, pay) => { if (type === 'v') Net.send('v', pay); else Net.team('t' + team + '/' + slot + '/' + type, pay); } });
@@ -428,25 +439,38 @@ $('b-host').onclick = () => { A.play('ui'); hostOpen(null); };
 (function () { const s = SS.get(); if (s && s.code && Date.now() - s.at < 3 * 3600 * 1000) { const b = $('b-resume'); b.hidden = false; b.textContent = '열어 둔 방 ' + s.code + ' 다시 열기'; b.onclick = () => hostOpen(s); let auto = false; try { auto = sessionStorage.getItem('yc-autoresume') === '1'; sessionStorage.removeItem('yc-autoresume'); } catch (e) {} if (auto) setTimeout(() => hostOpen(s), 50); } })();
 function hostOpen(saved) {
   stopGame(); S.on = false; clearInterval(S.hello);
+  H.autoEnd = 0;
+  cancelAnimationFrame(H.animation);
   Object.assign(H, { on: true, ph: 'lobby', run: 0, t0: 0, seq: 0, nTeams: 0, stages: YC.packs[0].ids.slice(), skip: {}, kick: [], viewers: {}, vr: {}, sel: null, manual: false, dirty: true, final: null, finalStat: null, finalSplits: null, closed: false, db: '', lastUi: -1e9 });
   H.players = new Map(); H.mix = +store.get('yc-hmix', '1') === 1 ? 1 : 0;   // 스테이지 순서 섞기 (처음엔 섞기)
   if (saved) {
     H.code = saved.code; H.id = saved.id; H.ph = saved.ph; H.run = saved.run; H.df = saved.df === 1 ? 1 : 0; H.t0 = saved.t0; H.nTeams = saved.nTeams; H.stages = saved.stages; H.manual = saved.manual; H.skip = saved.skip || {}; H.kick = saved.kick || []; H.seq = saved.seq || 0; H.final = saved.final || null; H.finalStat = saved.fstat || null; H.finalSplits = saved.fsplit || null;
-    (saved.players || []).forEach(p => H.players.set(p.id, Object.assign(p, { last: performance.now() })));
+    (saved.players || []).forEach(p => H.players.set(p.id, { ...p, last: -Infinity }));
   } else { H.code = String(1000 + Math.floor(Math.random() * 9000)); H.id = 'H' + Net.newId(); H.df = +store.get('yc-hdiff', '0') === 1 ? 1 : 0; }
   Net.open(H.code, H.id, hostMsg, () => { H.dirty = true; });
   Net.sub('c'); Net.sub('v');
   clearInterval(H.timer); H.timer = setInterval(hostBeat, 250);
-  show('s-host'); hostView(); requestAnimationFrame(hostFrame);
+  show('s-host'); hostView(); H.animation = requestAnimationFrame(hostFrame);
 }
 function hostClose() { if (!confirm('방을 닫을까요? 학생들은 처음 화면으로 돌아갑니다.')) return; H.ph = 'lobby'; H.closed = true; hostSay(); H.on = false; clearInterval(H.timer); SS.set(null); setTimeout(() => { if (!H.on && !S.on) Net.close(); }, 400); $('b-resume').hidden = true; show('s-title'); }
 $('hc-close').onclick = hostClose; $('he-close').onclick = hostClose;
 function hostMsg(ch, d, from) {
   if (!H.on || !d) return;
   const now = performance.now();
-  if (ch === 'v') { const k = d.k | 0; if (H.ph !== 'play' || k < 0 || k > 40) return; (H.viewers[k] || (H.viewers[k] = new YC.Viewer({ stages: H.stages, build: YC.build, seed: H.run, df: H.df }))).onPacket(d, now); return; }
+  if (ch === 'v') { const k = d.k | 0; if (H.ph !== 'play' || k < 0 || k >= 60) return; (H.viewers[k] || (H.viewers[k] = new YC.Viewer({ stages: H.stages, build: YC.build, seed: H.run, df: H.df }))).onPacket(d, now); return; }
   if (ch !== 'c' || !from) return;
-  if (d.t === 'bye') { const p = H.players.get(from); if (p) { if (H.ph === 'lobby') { H.players.delete(from); if (!H.manual) assignAll(); } else p.last = -1e9; H.dirty = true; } return; }
+  if (d.t === 'bye') {
+    const p = H.players.get(from);
+    if (!p) return;
+    if (H.ph === 'play') p.last = -1e9;
+    else {
+      H.players.delete(from);
+      if (H.sel === p) H.sel = null;
+      if (H.ph === 'lobby' && !H.manual) assignAll();
+    }
+    H.dirty = true;
+    return;
+  }
   if (d.t !== 'hi' || H.kick.indexOf(from) >= 0) return;
   if (d.v && d.v > YC.VERSION) { try { sessionStorage.setItem('yc-autoresume', '1'); } catch (e) {} hostSay(); freshReload(); return; }   // 학생 판이 더 새것: 선생님 화면도 새로 받아 와 방을 이어서 연다
   let p = H.players.get(from);
@@ -479,6 +503,7 @@ function rankNow() {
   return rk;
 }
 function hostSay() {
+  if (!H.on) return;
   const pl = [...H.players.values()].sort((a, b) => a.order - b.order).map(p => [p.id, p.name, p.team, p.slot]);
   Net.say('h', { t: 'room', ver: YC.VERSION, ph: H.ph, run: H.run, df: H.df, age: H.ph === 'play' ? Date.now() - H.t0 : 0, st: H.stages, db: H.db, pl: pl, skip: H.skip, kick: H.kick.slice(-30), closed: H.closed ? 1 : 0, rk: H.ph === 'end' && H.final ? H.final : rankNow() });
   SS.set({ at: Date.now(), code: H.code, id: H.id, ph: H.ph, run: H.run, df: H.df, t0: H.t0, nTeams: H.nTeams, stages: H.stages, manual: H.manual, skip: H.skip, kick: H.kick.slice(-30), seq: H.seq, final: H.final, fstat: H.finalStat || null, fsplit: H.finalSplits || null, players: [...H.players.values()].map(p => ({ id: p.id, name: p.name, order: p.order, team: p.team, slot: p.slot })) });
@@ -518,14 +543,28 @@ $('hc-copy').onclick = async () => {
     setTimeout(() => { $('hc-copy').textContent = '참가 링크 복사'; }, 1800);
   } catch { prompt('이 주소를 복사해 주세요.', link); }
 };
+// 학생은 2초마다 접속을 알린다. 일시적으로 끊겨도 대기실에서 자리를 유지하고 시작 시에만 제외한다.
+const LOBBY_GRACE = 7000;
+function lobbyStatus(now) {
+  let offline = 0;
+  for (const p of H.players.values()) {
+    const away = now - p.last > LOBBY_GRACE;
+    if (p.chip) {
+      p.chip.classList.toggle('off', away);
+      p.chip.title = away ? '연결이 끊겨 지금 시작하면 제외됩니다.' : '';
+    }
+    if (away) offline++;
+  }
+  const count = H.players.size - offline;
+  $('hc-start').disabled = !count;
+  $('hc-summary').textContent = count + '명 참가 · ' + H.stages.length + '개 스테이지';
+  $('hc-net').textContent = hostNetText() + ' · 접속 ' + count + '명' + (offline ? ' · 연결이 끊긴 ' + offline + '명은 시작할 때 제외돼요.' : '');
+}
 function hostLobby() {
   $('hc-code').textContent = H.code; invite(H.code);
-  $('hc-summary').textContent = H.players.size + '명 참가 · ' + H.stages.length + '개 스테이지';
   $('hc-url').textContent = location.host + location.pathname.replace(/index\.html$/, '');
-  $('hc-net').textContent = hostNetText() + ' · 들어온 학생 ' + H.players.size + '명';
   const T = H.players.size ? Math.max(...[...H.players.values()].map(p => p.team)) + 1 : teamCount();
   $('hc-tn').textContent = String(T);
-  $('hc-start').disabled = !H.players.size;
   const courses = $('course-sets');
   courses.replaceChildren();
   const groups = [['힘과 운동', YC.order.slice(0, 5)], ['전기·열·빛', YC.order.slice(5, 10)], ['하늘', YC.packs[1].ids], ['전체', YC.order]];
@@ -557,26 +596,43 @@ function hostLobby() {
     const t = el('div', 'team' + (H.sel && H.sel.team !== k ? ' pick' : '')), h = el('h3'); h.append(document.createTextNode(teamName(k)), el('small', null, mem.length + '명' + (mem.length === 1 ? ' (혼자!)' : ''))); t.append(h);
     t.onclick = () => { if (H.sel && H.sel.team !== k) { movePlayer(H.sel, k); H.sel = null; hostBeat(); hostView(); } };
     mem.forEach(p => {
-      const c = el('span', 'chip' + (now - p.last > 7000 ? ' off' : '') + (H.sel === p ? ' sel' : '')); c.append(face(p.slot, 13), document.createTextNode(p.name || '…'));
+      const c = p.chip = el('span', 'chip' + (H.sel === p ? ' sel' : '')); c.append(face(p.slot, 13), document.createTextNode(p.name || '…'));
       c.onclick = e => { e.stopPropagation(); if (H.sel === p) { if (confirm(p.name + ' 님을 방에서 내보낼까요?')) { H.players.delete(p.id); H.kick.push(p.id); if (!H.manual) assignAll(); H.dirty = true; hostBeat(); } H.sel = null; } else H.sel = p; hostView(); };
       t.append(c);
     });
     box.append(t);
   }
+  lobbyStatus(now);
 }
 $('hc-tm').onclick = () => { const cur = +$('hc-tn').textContent; H.nTeams = Math.max(1, cur - 1); H.manual = false; assignAll(); hostBeat(); };
 $('hc-tp').onclick = () => { const cur = +$('hc-tn').textContent; H.nTeams = Math.min(Math.max(1, H.players.size), cur + 1); H.manual = false; assignAll(); hostBeat(); };
 $('hc-auto').onclick = () => { H.manual = false; assignAll(); hostBeat(); };
 $('hc-shuffle').onclick = () => { const a = [...H.players.values()]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i].order; a[i].order = a[j].order; a[j].order = t; } H.manual = false; assignAll(); hostBeat(); };
 $('hc-start').onclick = () => {
-  if (!H.players.size) return;
+  if (!H.on || H.ph !== 'lobby') return;
+  const now = performance.now();
+  lobbyStatus(now);
+  if ($('hc-start').disabled) return;
+  const before = H.players.size;
+  for (const [id, p] of H.players) if (now - p.last > LOBBY_GRACE) H.players.delete(id);
+  if (before !== H.players.size && !H.manual) assignAll();
   { const a = YC.order.filter(id => H.stages.indexOf(id) >= 0);                        // 지난 판에 섞인 순서가 남아 있으니 늘 원래 순서에서 시작한다
     if (H.mix) for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = a[i]; a[i] = a[j]; a[j] = t; }   // 판마다 스테이지 순서를 섞는다
     H.stages = a; }
-  A.play('go'); H.ph = 'play'; H.run = Date.now() % 1000000; H.t0 = Date.now(); H.skip = {}; H.viewers = {}; H.vr = {}; H.final = null; H.sel = null; H.dirty = true; hostBeat(); setTimeout(hostSay, 300); setTimeout(hostSay, 700);
+  A.play('go'); H.ph = 'play'; H.run = Date.now() % 1000000; H.t0 = Date.now(); H.skip = {}; H.viewers = {}; H.vr = {}; H.final = null; H.sel = null; H.dirty = true; H.autoEnd = 0; hostBeat();
+  const start = H.t0;
+  for (const ms of [300, 700]) setTimeout(() => { if (H.on && H.ph === 'play' && H.t0 === start) hostSay(); }, ms);
 };
-$('hp-end').onclick = () => { if (!confirm('지금 끝내고 결과를 볼까요?')) return; H.ph = 'end'; H.final = rankNow(); H.finalStat = collectStats(); H.finalSplits = collectSplits(); H.dirty = true; hostBeat(); A.play('done'); };
-$('he-again').onclick = () => { H.ph = 'lobby'; H.viewers = {}; H.vr = {}; H.final = null; H.dirty = true; hostBeat(); };
+function finishRound() {
+  H.autoEnd = 0; H.ph = 'end'; H.final = rankNow(); H.finalStat = collectStats(); H.finalSplits = collectSplits();
+  H.dirty = true; hostBeat(); A.play('done');
+}
+$('hp-end').onclick = () => { if (confirm('지금 끝내고 결과를 볼까요?')) finishRound(); };
+$('he-again').onclick = () => {
+  H.ph = 'lobby'; H.viewers = {}; H.vr = {}; H.final = H.finalStat = H.finalSplits = null;
+  if (!H.manual) assignAll();
+  H.dirty = true; hostBeat();
+};
 function hostPlayUi() {
   $('hp-code').textContent = '방 ' + H.code + ' · ' + YC.DIFF[H.df];
   const box = $('hp-views'); box.textContent = ''; H.vr = {};
@@ -591,7 +647,7 @@ function hostPlayUi() {
 }
 function hostFrame() {
   if (!H.on) return;
-  requestAnimationFrame(hostFrame);
+  H.animation = requestAnimationFrame(hostFrame);
   const now = performance.now(); H.frame++;
   if (H.ph === 'play') {
     const keys = Object.keys(H.vr);
@@ -610,9 +666,12 @@ function hostFrame() {
     });
     if (now - H.lastUi > 500) {
       H.lastUi = now; const rk = rankNow(); $('hp-rank').innerHTML = rankHtml(rk, -1, H.stages.length); $('hp-net').textContent = hostNetText();
-      if (rk.length && rk.every(r => r[3]) && !H.autoEnd) { H.autoEnd = true; setTimeout(() => { if (H.ph === 'play') { H.ph = 'end'; H.final = rankNow(); H.finalStat = collectStats(); H.finalSplits = collectSplits(); H.dirty = true; hostBeat(); A.play('done'); } H.autoEnd = false; }, 2500); }
+      // 현재 판의 모든 팀이 계속 완주한 상태일 때만 결과로 넘어간다.
+      if (!rk.length || !rk.every(r => r[3])) H.autoEnd = 0;
+      else if (!H.autoEnd) H.autoEnd = now + 2500;
+      else if (now >= H.autoEnd) finishRound();
     }
-  } else if (H.ph === 'lobby' && now - H.lastUi > 1500) { H.lastUi = now; $('hc-net').textContent = hostNetText() + ' · 들어온 학생 ' + H.players.size + '명'; }
+  } else if (H.ph === 'lobby' && now - H.lastUi > 1000) { H.lastUi = now; lobbyStatus(now); }
 }
 function collectStats() { const out = []; H.players.forEach(p => { const v = H.viewers[p.team], s = v && v.stat && v.stat[p.slot]; if (s) out.push({ name: p.name, team: p.team, s: s }); }); return out; }
 function collectSplits() { const out = {}; Object.keys(H.viewers).forEach(k => { const v = H.viewers[k]; out[k] = { cl: v.TS.cl.slice(), sk: v.TS.sk.slice() }; }); return out; }

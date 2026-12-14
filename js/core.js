@@ -869,7 +869,7 @@ Team.prototype.load = function (wipe) {                                         
   this.ev.push(['stage', TS.stage, wipe ? 1 : 0]);
 };
 /* 선생님이 시작을 누름. first: 내가 첫 기준 기기로 지정됨 */
-Team.prototype.start = function (now, first) { this.t0 = now; if (first && !this.anchor && this.seenEp === 0) this.becomeAnchor(); };
+Team.prototype.start = function (now, first) { this.t0 = now; if (!this.anchor && ((first && this.seenEp === 0) || this.slots.length === 1)) this.becomeAnchor(); };
 Team.prototype.becomeAnchor = function () {
   this.anchor = true; this.epoch = this.seenEp + 1; this.seenEp = this.epoch; this.aSlot = this.slot;
   if (this.TS.ph === PH_WAIT) { this.TS.ph = PH_READY; this.TS.cd = this.cd0; }
@@ -883,11 +883,17 @@ Team.prototype.role = function (now) {
   // 중간에 (다시) 들어온 기기는 팀이 어디까지 왔는지 모른다. 팀원이 있으면 그쪽이 이어받을 때까지 기다린다
   // (새로 고침한 기준 기기가 빈 상태로 먼저 나서면 팀 전체가 첫 스테이지로 돌아가 버린다)
   const wait = this.late && !this.heard && here ? 7000 : this.seenEp === 0 ? 1200 : 1800;
-  if (quiet > wait + 500 * rank) this.becomeAnchor();
+  if (quiet > wait + 500 * rank) {
+    // 이전 기준 기기를 기다리며 화면에 누적한 시간까지 넘겨받는다.
+    if (this.TS.ph === PH_PLAY) this.TS.tm = this.time(now);
+    this.becomeAnchor();
+  }
 };
 Team.prototype.onPlayer = function (from, p, now) {
-  const g = this.ghosts[from]; if (!g || !p) return;
-  if (p[0] <= g.seq && g.seq - p[0] < 2000) return;                                       // 늦게 왔거나 겹친 것
+  const g = this.ghosts[from]; if (!g || !p || (p[25] !== undefined && p[25] !== this.seed)) return;
+  // 한 경기 안에서 같은 팀원의 늦은 패킷이 재접속 뒤의 위치를 되돌리지 않도록 한다.
+  if (p[0] <= g.seq && now - g.last < 5000) return;
+  if (p[1] < g.st.lastT) g.st = new Stream();
   g.seq = p[0]; g.last = now;
   const fl = p[7];
   const rep = { t: p[1], sr: p[2], x: p[3], y: p[4], vx: p[5], vy: p[6], gr: fl & 1, face: fl & 2 ? -1 : 1, dead: !!(fl & 4), fin: !!(fl & 8), want: !!(fl & 16), ul: !!(fl & 32), vote: !!(fl & 64),
@@ -897,8 +903,16 @@ Team.prototype.onPlayer = function (from, p, now) {
   // 뛰고 내려앉은 때를 내 시계로 옮긴다 (오는 데 걸린 시간을 빼서, 동시에 뛰었는지를 도착 순서가 아니라 실제 때로 가린다)
   const fix = g.st.off - this.selfDelay; rep.jSeq = p[21] | 0; rep.jObj = p[22] | 0; rep.ldTc = p[20] ? p[20] + fix : now; rep.jTc = p[23] ? p[23] + fix : now; rep.wk = p[24] | 0;
 };
+// 방과 팀 번호가 같아도 다른 경기의 데이터가 늦게 올 수 있다. 기준 기기나 맵을 바꾸기 전에 거른다.
+function isCurrentRound(game, d) {
+  const stage = d.ts[0];
+  if (!Number.isInteger(stage) || stage < 0 || stage >= game.stages.length) return false;
+  if (d.seed !== undefined) return d.seed === game.seed;
+  return !d.lk || (typeof d.lk === 'string' && d.lk.startsWith(game.stages[stage] + ':' + lseed(game.seed, stage) + ':'));
+}
 Team.prototype.onWorld = function (from, d, now) {
-  if (from === this.slot || !d || !d.ts) return;
+  if (from === this.slot || !d || !d.ts || !this.ghosts[from]) return;
+  if (!isCurrentRound(this, d)) return;
   const e = d.e | 0;
   if (this.anchor) { if (e > this.epoch || (e === this.epoch && from < this.slot)) { this.anchor = false; this.aSlot = -1; } else return; }   // 기준이 둘이면 정리
   if (e < this.seenEp) return;
@@ -921,14 +935,18 @@ Team.prototype.time = function (now) { const TS = this.TS; return TS.ph === PH_P
 Team.prototype.total = function (now) { let s = 0; const TS = this.TS; for (let i = 0; i < TS.cl.length; i++) s += TS.cl[i] || 0; if (TS.ph === PH_READY || TS.ph === PH_PLAY) s += this.time(now); return s; };
 /* 새로 고침 대비: 지금 팀 상태를 적어 둔다 / 적어 둔 것으로 되살린다.
    팀원이 남아 있으면 그쪽 상태가 이기고(기다리다 받는다), 팀에 나 혼자였거나 모두 새로 고침했을 때만 이것으로 이어 간다 */
-Team.prototype.snap = function (now) { const TS = this.TS; return { st: TS.stage, run: TS.run, ph: TS.ph, tm: r0(this.time(now)), ck: TS.ck, cl: TS.cl.slice(), sk: TS.sk.slice(), ep: this.seenEp, o: this.W.pack() }; };
+Team.prototype.snap = function (now) { const TS = this.TS; return { st: TS.stage, run: TS.run, ph: TS.ph, cd: TS.cd, wp: TS.wp | 0, tm: r0(this.time(now)), ck: TS.ck, cl: TS.cl.slice(), sk: TS.sk.slice(), ep: this.seenEp, o: this.W.pack() }; };
 Team.prototype.restore = function (s, now) {
   const TS = this.TS; if (!s || !(s.st >= 0) || s.st >= this.stages.length || this.heard) return false;
-  TS.stage = s.st; TS.run = s.run | 0; TS.cl = s.cl || []; TS.sk = s.sk || []; TS.ck = s.ck | 0;
+  TS.stage = s.st; TS.run = s.run | 0; TS.cl = s.cl || []; TS.sk = s.sk || []; TS.ck = s.ck | 0; TS.wp = s.wp | 0;
   this.load();
   if (Array.isArray(s.o) && s.o.length === this.W.objs.length) this.W.apply(s.o, s.o, 0);
   TS.tm = s.tm || 0; this.tmAt = now; this.seenEp = s.ep | 0;
-  if (s.ph === PH_DONE) TS.ph = PH_DONE; else if (s.ph === PH_CLEAR) { TS.ph = PH_CLEAR; TS.cd = 1; } else { TS.ph = PH_PLAY; TS.cd = 0; }
+  if (s.ph === PH_READY || s.ph === PH_CLEAR) {
+    TS.ph = s.ph;
+    TS.cd = Number.isFinite(s.cd) && s.cd > 0 ? s.cd : (s.ph === PH_READY ? this.cd0 : 1);
+  } else if (s.ph === PH_DONE) TS.ph = PH_DONE;
+  else { TS.ph = PH_PLAY; TS.cd = 0; }
   if (TS.ck > 0) { this.me.ck = TS.ck; spawnAt(this.me, this.W, this.idx, TS.ck); }
   return true;
 };
@@ -1080,7 +1098,7 @@ Team.prototype.tick = function (inp, dt, now) {
 Team.prototype.packMe = function (now) {
   const m = this.me;
   const fl = (m.gr ? 1 : 0) | (m.face < 0 ? 2 : 0) | (m.dead > 0 ? 4 : 0) | (m.fin ? 8 : 0) | (m.want ? 16 : 0) | (m.ul ? 32 : 0) | (m.vote ? 64 : 0) | (m.dir > 0 ? 128 : m.dir < 0 ? 256 : 0) | (m.atExit ? 512 : 0);
-  return [0, r0(now), this.sr(), r1(m.x), r1(m.y), r0(m.vx), r0(m.vy), fl, m.gRef, r1(m.saw ? m.sawS : m.gOff), m.hRef, r1(m.hOff), m.pu, m.ck, m.ldSeq, m.ldObj, r0(m.ldV), r1(m.ldS), m.em, 0, r0(m.ldT), m.jSeq, m.jObj, r0(m.jT), m.wk];
+  return [0, r0(now), this.sr(), r1(m.x), r1(m.y), r0(m.vx), r0(m.vy), fl, m.gRef, r1(m.saw ? m.sawS : m.gOff), m.hRef, r1(m.hOff), m.pu, m.ck, m.ldSeq, m.ldObj, r0(m.ldV), r1(m.ldS), m.em, 0, r0(m.ldT), m.jSeq, m.jObj, r0(m.jT), m.wk, this.seed];
 };
 Team.prototype.send = function (now) {
   const p = this.packMe(now); let same = !!this.lastP;
@@ -1098,7 +1116,7 @@ Team.prototype.send = function (now) {
   const TS = this.TS, o = this.W.pack(), key = JSON.stringify(o) + TS.ph + TS.stage + ':' + TS.run + ':' + TS.ck + ':' + TS.n;
   if (now - this.lastWT >= (key === this.lastO ? 250 : this.wIvl)) {
     this.lastO = key; this.lastWT = now;
-    this.out.push(['w', { lk: this.lkey, e: this.epoch, q: ++this.wseq, t: r0(now), ts: [TS.stage, TS.run, TS.ph, r0(TS.tm), TS.ck, TS.n, r0(TS.cd * 100), TS.wp | 0], cl: TS.cl, sk: TS.sk, o: o }]);
+    this.out.push(['w', { seed: this.seed, lk: this.lkey, e: this.epoch, q: ++this.wseq, t: r0(now), ts: [TS.stage, TS.run, TS.ph, r0(TS.tm), TS.ck, TS.n, r0(TS.cd * 100), TS.wp | 0], cl: TS.cl, sk: TS.sk, o: o }]);
   }
   if (this.spect && now - this.lastVT >= this.vIvl) {
     this.lastVT = now;
@@ -1108,7 +1126,7 @@ Team.prototype.send = function (now) {
     st[this.slot] = m.stat.map(r1);
     for (const s of this.slots) if (s !== this.slot) { const g = this.ghosts[s]; if (g.vis) pl.push([s, r0(g.x), r0(g.y), fo(g.cur || g.rep)]); if (g.stat) st[s] = g.stat; }
     let present = 0; for (const s of this.slots) if (s === this.slot || this.ghosts[s].present) present |= 1 << s;
-    this.out.push(['v', { lk: this.lkey, k: this.team, a: this.slot, t: r0(now), ts: [TS.stage, TS.run, TS.ph, r0(TS.tm), TS.ck, TS.n, r0(TS.cd * 100), TS.wp | 0], cl: TS.cl, sk: TS.sk, o: o, pl: pl, st: st, pr: present }]);
+    this.out.push(['v', { seed: this.seed, e: this.epoch, lk: this.lkey, k: this.team, a: this.slot, t: r0(now), ts: [TS.stage, TS.run, TS.ph, r0(TS.tm), TS.ck, TS.n, r0(TS.cd * 100), TS.wp | 0], cl: TS.cl, sk: TS.sk, o: o, pl: pl, st: st, pr: present }]);
   }
 };
 /* 그릴 사람들 */
@@ -1124,7 +1142,12 @@ Team.prototype.people = function () {
 /* ───────────────────────── 선생님 화면용: 한 팀을 받아서 보여 주기 ───────────────────────── */
 function Viewer(o) { this.stages = o.stages; this.build = o.build; this.seed = o.seed | 0; this.df = o.df | 0; this.W = null; this.key = -1; this.st = new Stream(260); this.TS = { stage: 0, run: 0, ph: PH_WAIT, tm: 0, ck: 0, n: 1, cd: 0, cl: [], sk: [] }; this.pl = []; this.last = -1e9; this.tmAt = 0; this.stat = {}; this.pr = 0; this.ev = []; this.q = -1; this.a = -1; }
 Viewer.prototype.onPacket = function (d, now) {
-  if (!d || !d.ts || !d.o) return;
+  if (!d || !d.ts || !d.o || !isCurrentRound(this, d)) return;
+  // 새로 고친 기기는 브라우저 시각이 다시 0부터 시작한다.
+  if (d.e !== undefined && d.e !== this.epoch) {
+    if (d.e < this.epoch && now - this.last < 3000) return;
+    this.epoch = d.e; this.q = -1; this.st = new Stream(260);
+  }
   if (d.a === this.a && d.t <= this.q && this.q - d.t < 5000) return;
   const ts = d.ts, key = ts[0] * 64 + (ts[1] % 64), TS = this.TS;
   if (key !== this.key || !this.W) { if (ts[0] >= this.stages.length) return; this.key = key; const ls = lseed(this.seed, ts[0]); this.W = new World(this.build(this.stages[ts[0]], ls, this.df)); this.lkey = this.stages[ts[0]] + ':' + ls + ':' + this.df + ':' + this.W.objs.length + ':' + VERSION; this.st = new Stream(260); }
@@ -1150,7 +1173,7 @@ Viewer.prototype.update = function (now) {
 Viewer.prototype.time = function (now) { const TS = this.TS; return TS.ph === PH_PLAY && now - this.last < 3000 ? TS.tm + (now - this.tmAt) : TS.tm; };
 Viewer.prototype.total = function (now) { let s = 0; const TS = this.TS; for (let i = 0; i < TS.cl.length; i++) s += TS.cl[i] || 0; if (TS.ph === PH_READY || TS.ph === PH_PLAY) s += this.time(now); return s; };
 
-const VERSION = 15;                              // 기기끼리 같은 판인지 맞춰 보는 번호 (올릴 때마다 하나씩)
+const VERSION = 16;                              // 기기끼리 같은 판인지 맞춰 보는 번호 (올릴 때마다 하나씩)
 const YC = { VERSION, T, PW, PH, SAW_TH, G, JUMP_V, MOVE, VIEW_W, VIEW_H, PH_WAIT, PH_READY, PH_PLAY, PH_CLEAR, PH_DONE, SKIP_PEN, SKY,
   opt, lseed, clamp, lerp, approach, needOf, launchNeed, linkOn, traceBeam, mirrorFlip, mirrorOn, LB, World, Player, Team, Viewer, Stream, Ghost, stepPlayer, simWorld, sawPoint, rectOf, topOf, spawnAt, raftCap, ridersOn, stages: {}, order: [] };
 if (typeof module !== 'undefined' && module.exports) module.exports = YC; else root.YC = YC;
