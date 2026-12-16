@@ -397,8 +397,8 @@ function beginPlay(d, me, mates) {
   subMates(me, mates);
   const slots = mates.map(p => p[3]), names = {}; mates.forEach(p => { names[p[3]] = p[1]; });
   const team = me[2], slot = me[3], sn = SNAP.get();
-  // v15와 v16은 스테이지 순서와 장치 저장 형식이 같다. 배포 중 갱신된 탭에도 적용한다.
-  const compatible = sn && (sn.ver === YC.VERSION || (YC.VERSION === 16 && sn.ver === 15));
+  // v17은 v15·16의 기존 스테이지 뒤에 두 판만 추가했다. 배포 중 갱신된 탭에도 적용한다.
+  const compatible = sn && (sn.ver === YC.VERSION || (YC.VERSION === 17 && (sn.ver === 15 || sn.ver === 16)));
   const df = d.df === 1 ? 1 : 0, restore = compatible && sn.code === S.code && sn.run === d.run && (sn.df | 0) === df && sn.team === team && sn.slot === slot && Date.now() - sn.at < 180000 ? sn.s : null;
   startGame({ slot: slot, slots: slots, stages: d.st, team: team, names: names, first: (d.age | 0) < 6000 && slot === Math.min.apply(null, slots),
     late: !!restore || (d.age | 0) >= 6000, restore: restore, seed: d.run | 0, df: df, snapKey: { ver: YC.VERSION, code: S.code, run: d.run, df: df, team: team, slot: slot },

@@ -248,6 +248,11 @@ function drawOwnBtn(c, o, t) {
   else { box(c, -12, -28, 24, 25, 9, col, INK, 2.5); label(c, '?', 0, -15, 16, '#fff', INK); }
   c.restore();
 }
+function bridgeLabel(c, s, x, y, active) {
+  const w = 22 + s.length * 13;
+  box(c, x - w / 2, y - 13, w, 26, 8, active ? '#fff3bf' : 'rgba(255,255,255,.9)', INK, 2.5);
+  label(c, s, x, y, 14, INK, null);
+}
 function drawDoor(c, o, t) {
   const h = o.h * (1 - o.open);
   if (o.style === 'ice' || o.style === 'bridge') {                    // 얼음 다리 · 빛다리: 녹을수록 옅어진다
@@ -256,7 +261,7 @@ function drawDoor(c, o, t) {
     else if (o.at !== undefined) {                                       // 별빛 다리: 놓이는 시각이 적혀 있다 (없을 때도 자리는 보인다)
       c.setLineDash([6, 6]); c.strokeStyle = 'rgba(255,255,255,.45)'; c.lineWidth = 2; c.strokeRect(o.x + 1, o.y + 1, o.w - 2, o.h - 2); c.setLineDash([]);
       if (h >= 1) { c.fillStyle = 'rgba(255,236,153,' + (0.35 + 0.55 * a) + ')'; c.fillRect(o.x, o.y, o.w, h); c.strokeStyle = 'rgba(250,176,5,' + a + ')'; c.lineWidth = 2; c.strokeRect(o.x, o.y, o.w, h); c.fillStyle = 'rgba(255,255,255,.9)'; for (let x = o.x + 10 + ((t * 30) % 28); x < o.x + o.w - 8; x += 28) star5(c, x, o.y + 7, 3.4); }
-      const s = YC.SKY.hourStr(o.at), bw = 30 + s.length * 14; box(c, o.x + o.w / 2 - bw / 2, o.y - 52, bw, 26, 8, a > 0.5 ? '#fff3bf' : 'rgba(255,255,255,.9)', INK, 2.5); label(c, s, o.x + o.w / 2, o.y - 39, 14, INK, null);
+      bridgeLabel(c, o.goal || SKY.hourStr(o.at), o.x + o.w / 2, o.y - 39, a > 0.5);
       return;
     }
     else { c.fillStyle = 'rgba(102,217,232,' + (0.35 + 0.5 * a) + ')'; c.fillRect(o.x, o.y, o.w, h); c.strokeStyle = 'rgba(21,170,191,' + a + ')'; c.lineWidth = 2; c.strokeRect(o.x, o.y, o.w, h); c.fillStyle = 'rgba(255,255,255,.8)'; for (let x = o.x + ((t * 60) % 24); x < o.x + o.w - 4; x += 24) c.fillRect(x, o.y + 5, 8, 3); }
@@ -544,6 +549,76 @@ const mix3 = (a, b, k) => [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a
 function star5(c, x, y, r) { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * 0.45 : r; c.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } c.closePath(); c.fill(); }
 function sunIcon(c, x, y, r, col, t) { c.strokeStyle = col; c.lineWidth = 2.5; c.lineCap = 'round'; for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4 + (t || 0) * 0.5; c.beginPath(); c.moveTo(x + Math.cos(a) * (r + 3), y + Math.sin(a) * (r + 3)); c.lineTo(x + Math.cos(a) * (r + 7), y + Math.sin(a) * (r + 7)); c.stroke(); } c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); }
 function moonIcon(c, x, y, r, col) { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0.35 * Math.PI, 1.65 * Math.PI); c.arc(x + r * 0.55, y, r * 0.8, 1.42 * Math.PI, 0.58 * Math.PI, true); c.closePath(); c.fill(); }
+/* 공전 모형은 북쪽에서 내려다본 모습이다. 오른쪽은 지구에서 본 모습. */
+function earth(c, x, y, r, angle) {
+  c.save(); c.translate(x, y);
+  oval(c, 0, 0, r, r, '#50c8ff', '#c5f4ff', 2);
+  oval(c, -r*.32, -r*.33, r*.48, r*.32, '#a9e873', null, 0, -.4);
+  oval(c, r*.24, r*.28, r*.3, r*.55, '#80dd98', null, 0, .6);
+  c.rotate(angle); c.beginPath(); c.arc(0, 0, r, Math.PI/2, Math.PI*1.5); fillLine(c, 'rgba(9,26,87,.6)');
+  c.restore();
+}
+function phaseDisk(c, x, y, r, angle) {
+  // 상현 쪽은 오른쪽, 하현 쪽은 왼쪽이 밝다. 경계는 태양과 달의 각도에 따라 타원이 된다.
+  c.save(); c.translate(x, y);
+  if (angle > 180) c.scale(-1, 1);
+  oval(c, 0, 0, r, r, '#293567', '#afbae0', 1.5);
+  const cos = Math.cos(angle * RAD);
+  c.beginPath(); c.arc(0, 0, r, -Math.PI/2, Math.PI/2);
+  c.ellipse(0, 0, r * Math.abs(cos), r, 0, Math.PI/2, -Math.PI/2, cos >= 0);
+  fillLine(c, '#fff1b0');
+  if (r > 20) {
+    c.clip();
+    for (const [u,v,s] of [[-.45,-.28,.23],[.31,.4,.18],[.53,-.36,.13],[-.21,.61,.09],[.07,-.6,.08]])
+      oval(c, u*r, v*r, s*r, s*r, '#efda96');
+  }
+  c.restore();
+}
+function drawCalendar(c, k, x, y, t) {
+  const solar = k.mode === 'orbit', gold = '#ffe072', pale = '#c4d9ff';
+  const angle = solar ? SKY.sunLon(k.day) + 180 : SKY.moonAngle(k.lun);
+  const pos = (a, r) => [r * Math.cos(a * RAD), -r * Math.sin(a * RAD)];
+  const [px, py] = pos(angle, 62);
+  c.save(); c.translate(x - 111, y);
+  oval(c, 0, 0, 62, 62, null, '#7991cd', 1.6);
+  const step = solar ? 30 : 45;
+  for (let i = 0; i < 360; i += step) {
+    const a = i + (solar ? SKY.zc(0) : 0);
+    oval(c, ...pos(a, 62), 3, 3, pale);
+    if (solar) { c.fillStyle = '#fff1bc'; star5(c, ...pos(a, 90), 4); }
+  }
+  // 공전 방향
+  c.beginPath(); c.moveTo(-39,-49); c.lineTo(-28,-49); c.lineTo(-34,-58); fillLine(c, pale);
+  let name, caption;
+  if (solar) {
+    const lon = angle + (k.hr - 24) * 15, fig = SKY.ZFIG[SKY.southStar(k.day, k.hr)];
+    const [dx, dy] = pos(lon, 90);
+    c.beginPath(); c.moveTo(px, py); c.lineTo(dx, dy); c.strokeStyle = gold; c.lineWidth = 2; c.stroke();
+    c.fillStyle = gold; star5(c, dx, dy, 9);
+    oval(c, 0, 0, 29, 29, 'rgba(255,185,66,.15)');
+    sunIcon(c, 0, 0, 15, gold, t);
+    earth(c, px, py, 12, Math.PI - angle * RAD);
+    // 각 별자리의 실제 별들을 확대해 같은 크기 안에 그린다.
+    const bounds = i => { const a = fig.p.map(p => p[i]); return [Math.min(...a), Math.max(...a)]; };
+    const [l,r] = bounds(0), [b,h] = bounds(1), sc = Math.min(128/(r-l), 90/(h-b));
+    const P = fig.p.map(([u,v]) => ({ x: 226 + ((l+r)/2-u)*sc, y: ((b+h)/2-v)*sc }));
+    skyLines(c, P, fig.l, 1, true);
+    P.forEach((p,i) => skyDot(c, p.x, p.y, fig.p[i][2], 1, true));
+    name = fig.ko; caption = SKY.hourStr(k.hr) + '에 남중';
+  } else {
+    for (const dy of [-20,0,20]) arrow(c, 134, dy, 41, -1, gold, 3);
+    label(c, '햇빛', 114, -40, 13, gold, INK);
+    earth(c, 0, 0, 17, 0);
+    phaseDisk(c, px, py, 11, 90);
+    phaseDisk(c, 226, 0, 46, angle);
+    name = SKY.phaseName(k.lun);
+    caption = SKY.hourStr(SKY.moonRise(k.lun)) + '에 뜸';
+  }
+  label(c, solar ? '지구의 공전  ·  1년' : '달의 위상  ·  약 29.5일', 0, 104, 15, pale, INK);
+  label(c, name, 226, 73, 21, gold, INK);
+  label(c, caption, 226, 98, 16, '#fff', INK);
+  c.restore();
+}
 /* 시각을 30분 단위로 (쳇바퀴 시계) */
 function clockStr(hr) { return SKY.hourStr(Math.round(hr * 2) / 2); }
 /* 지금 방의 낮·밤: nt 0 낮 ~ 1 밤, tw 노을 */
@@ -651,15 +726,27 @@ function drawWheel(c, o, W, n, t) {
   for (const px of [x + 12, x + w - 18]) { c.fillStyle = '#a8703d'; c.fillRect(px, y + 10, 6, by - y - 10); c.strokeRect(px, y + 10, 6, by - y - 10); }
   c.beginPath(); c.moveTo(x + 15, y + 24); c.lineTo(x + w - 15, by - 8); c.moveTo(x + w - 15, y + 24); c.lineTo(x + 15, by - 8); c.strokeStyle = '#8d5a22'; c.lineWidth = 3; c.stroke();
   // 굴대 둘 (하늘이 도는 만큼 돈다)
+  const dial = v / (k.vars[o.v].snap || 1);
   box(c, x, y, w, o.h, 7, '#d9944a', INK, 2.5);
-  for (const gx of [x + 9, x + w - 9]) { c.fillStyle = '#f0b55f'; c.strokeStyle = INK; c.lineWidth = 2.5; c.beginPath(); c.arc(gx, y + 7, 10, 0, TAU); c.fill(); c.stroke(); const a = v * 2.4; c.lineWidth = 2; c.beginPath(); for (let i = 0; i < 3; i++) { const q = a + i * TAU / 3; c.moveTo(gx, y + 7); c.lineTo(gx + Math.cos(q) * 8, y + 7 + Math.sin(q) * 8); } c.stroke(); }
-  c.fillStyle = '#8d5a22'; for (let i = 0; i < 4; i++) { const q = ((i * 16 - v * 30) % 64 + 64) % 64; c.fillRect(x + 20 + q * (w - 46) / 64, y + 3, 3, o.h - 6); }      // 발판 위의 줄무늬가 흘러간다
+  for (const gx of [x + 9, x + w - 9]) { c.fillStyle = '#f0b55f'; c.strokeStyle = INK; c.lineWidth = 2.5; c.beginPath(); c.arc(gx, y + 7, 10, 0, TAU); c.fill(); c.stroke(); const a = dial * 2.4; c.lineWidth = 2; c.beginPath(); for (let i = 0; i < 3; i++) { const q = a + i * TAU / 3; c.moveTo(gx, y + 7); c.lineTo(gx + Math.cos(q) * 8, y + 7 + Math.sin(q) * 8); } c.stroke(); }
+  c.fillStyle = '#8d5a22'; for (let i = 0; i < 4; i++) { const q = ((i * 16 - dial * 30) % 64 + 64) % 64; c.fillRect(x + 20 + q * (w - 46) / 64, y + 3, 3, o.h - 6); }      // 발판 위의 줄무늬가 흘러간다
   if (o.net) { const d = Math.sign(o.net) * (o.dir || 1); arrow(c, cxw - d * 15, y + o.h + 14, 30, d, o.on ? '#ffd43b' : '#ced4da', 6); }
   // 시계: 이 방의 시각
   if (k && !k.noClock) {
     const nt = SKY.night(k.hr), bx = cxw - 60, byy = y - 92;
     c.strokeStyle = nt >= 0.5 ? '#aab4d8' : INK; c.lineWidth = 2.5; c.beginPath(); c.moveTo(x + w - 4, y + 2); c.lineTo(x + w + 8, y - 6); c.lineTo(x + w + 8, byy + 16); c.stroke();
     box(c, bx, byy, 120, 30, 9, nt >= 0.5 ? '#1c2a5e' : '#fff9db', nt >= 0.5 ? '#aab4d8' : INK, 2.5);
+    if (o.v === 'day') {
+      const {m,d} = SKY.mdOf(k.day);
+      earth(c, bx + 17, byy + 15, 8, 0);
+      label(c, m + '월 ' + d + '일', bx + 70, byy + 16, 14, '#fff');
+      return;
+    }
+    if (o.v === 'lun') {
+      phaseDisk(c, bx + 17, byy + 15, 9, SKY.moonAngle(k.lun));
+      label(c, '삭 이후 ' + (Math.round(k.lun * 10) / 10) + '일', bx + 70, byy + 16, 13, '#fff');
+      return;
+    }
     if (nt >= 0.5) moonIcon(c, bx + 17, byy + 15, 8, '#ffe066'); else sunIcon(c, bx + 17, byy + 15, 4.5, '#fab005', 0);
     label(c, clockStr(k.hr), bx + 72, byy + 16, 13, nt >= 0.5 ? '#fff' : INK, null);
   }
@@ -1020,6 +1107,10 @@ Renderer.prototype.draw = function (v) {
   c.translate(-cx, -cy);
   // 하늘 편: 보이는 방의 하늘 (땅보다 먼저 그려, 지평선 아래와 땅 뒤는 가려진다)
   if (W.skies) for (const k of W.skies) {
+    if (k.mode === 'orbit' || k.mode === 'moon') {
+      if (k === zsky) drawCalendar(c, k, YC.clamp(k.cx, cx + 225, cx + vw - 225), 143 + Math.min(0, cy * .3), t);
+      continue;
+    }
     // 고정된 별시계가 좁은 화면 밖으로 밀리지 않게 한다. 올라타는 별 발판은 월드 좌표 그대로 둔다.
     if (k.ptr && k === zsky) {
       const pad = k.ring + 65;
@@ -1044,6 +1135,18 @@ Renderer.prototype.draw = function (v) {
     else if (o.type === 'mirror') drawMirror(c, o, W); else if (o.type === 'sensor') drawSensor(c, o, t); else if (o.type === 'beam') drawSource(c, o);
   for (const o of O) if (o.type === 'lift') drawLift(c, o, W, t); else if (o.type === 'door') drawDoor(c, o, t); else if (o.type === 'btn') drawBtn(c, o, n, t); else if (o.type === 'pad') drawPad(c, o, n); else if (o.type === 'saw') drawSaw(c, o); else if (o.type === 'raft') { o._n = n; drawRaft(c, o); } else if (o.type === 'wheel') drawWheel(c, o, W, n, t);
   for (const o of O) if (o.type === 'box' && o.x + o.w + 100 > cx && o.x < cx + vw + 100) drawBox(c, o, n);
+  // 좁은 화면에서도 쳇바퀴를 맡은 친구가 반대쪽 다리의 조건을 읽을 수 있다.
+  if (n > 1 && zsky && (zsky.mode === 'orbit' || zsky.mode === 'moon')) {
+    let left, right;
+    for (const d of W.doors) {
+      if (d.sky !== zsky.id) continue;
+      const x = d.x + d.w / 2, half = 11 + d.goal.length * 6.5;
+      if (x - half < cx && (!left || d.x > left.x)) left = d;
+      if (x + half > cx + vw && (!right || d.x < right.x)) right = d;
+    }
+    if (left) bridgeLabel(c, '← ' + left.goal, cx + 88, left.y - 102, left.open < 0.5);
+    if (right) bridgeLabel(c, right.goal + ' →', cx + vw - 88, right.y - 102, right.open < 0.5);
+  }
   if (W.stars) for (const o of W.stars) drawStarPad(c, o, W.byId[o.sky], t);
   drawNeedAll(c, W, n);
   for (const o of W.fires) drawFire(c, o, t);
