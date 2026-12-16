@@ -953,14 +953,14 @@ function* turnTo(b, w, target, stop, tol) {
   const k = b.T.W.byId[w.sky], v = w.v || 'hr'; tol = tol || 0.15;
   if (!(wheelOn(b) === w)) { yield* mount(b, w, stop); return; }
   if (blk() && !b.tell && b.me.gRef > 0 && (b.cx() < w.x + 22 || b.cx() > w.x + w.w - 22)) { yield* b.jump(Math.max(w.x + 36, Math.min(w.x + w.w - 36, b.cx())), 4, stop); return; }   // 서로 길을 막을 때: 끝에 걸터서면 별에서 내려오는 친구를 막는다. 안쪽으로 옮겨 선다
-  const d = target - k[v];
+  const step = k.vars[v].snap || 1, d = (target - k[v]) / step;
   if (Math.abs(d) <= tol) { yield* still(b, stop, { k: 'wait' }); return; }
-  const sg = d > 0 ? 1 : -1, dir = sg * (w.dir || 1), rate = k.vars[v].rate;
+  const sg = d > 0 ? 1 : -1, dir = sg * (w.dir || 1), rate = k.vars[v].rate / step;
   if (b.tell) { b.tell({ k: 'turn', dir: dir }); for (let t = 0; t < 12; t++) { yield; if (stop && stop()) return; } return; }
   const lag = 0.1 + (b.sim.delay || 0) * 0.0025 + (b.sim.lag || 0);
   if (Math.abs(d) > 0.7 + lag * rate * 2) {
     const short = lag * rate * 1.5 + 0.25;
-    for (let t = 0; t < 3600 && (target - k[v]) * sg > short; t++) { b.inp.r = dir > 0 ? 1 : 0; b.inp.l = dir < 0 ? 1 : 0; yield; if (stop && stop()) break; }
+    for (let t = 0; t < 3600 && (target - k[v]) * sg > short * step; t++) { b.inp.r = dir > 0 ? 1 : 0; b.inp.l = dir < 0 ? 1 : 0; yield; if (stop && stop()) break; }
   } else {
     const t = Math.max(2, Math.round(Math.abs(d) / rate * 60));
     for (let i = 0; i < t; i++) { b.inp.r = dir > 0 ? 1 : 0; b.inp.l = dir < 0 ? 1 : 0; yield; }
@@ -1254,12 +1254,24 @@ function wheelRelayJob(b, sim, c) {
   return c.open() && near.on ? crossJ : skyIdleJ(b, 'nw', c.qx(b, B.filter(o => live(o) && side(o) < 0)));
 }
 
+function* islandBridges(b, sim, sh, firstDoor, firstWheel) {
+  const door = i => b.obj('door', firstDoor + i), wh = i => b.T.W.wheels[firstWheel + i], flag = () => b.T.W.flags[0];
+  // 섬에도 쳇바퀴가 있는 두 다리. 다리마다 적힌 시각이 다르다. 뒤에 남은 사람(빠져서 깃발로 돌아온 사람)이 있으면 첫 다리부터 다시 놓아 준다
+  // 기다리는 자리. 서로 길을 막을 때는 몸이 겹치지 못하므로, 두 다리 사이 섬(다섯 칸)에서 밀려 빠지지 않게 섬 오른쪽 끝부터 온 순서대로 붙어 선다 (qb·wb: 그때의 첫 자리)
+  const R = (i, wn, wf, qx, wx, qb, wb) => { const d = door(i); return { near: () => wh(wn), far: () => wh(wf), t: d.at, open: () => door(i).open < 0.1, x0: d.x - 4, x1: d.x + d.w + 4,
+    qx: (b, who) => blk() ? qb - rightOf(b, who) * 25 : qx - rk(b) * 8, wx: (b, who) => blk() ? wb - rightOf(b, who) * 25 : wx + rk(b) * 5 }; };
+  const isleR = door(1).x - 14;
+  const r1 = R(0, 0, 1, wh(0).x - 30, wh(1).x + 18, wh(0).x - 30, isleR), r2 = R(1, 1, 2, wh(1).x + 62, wh(2).x + 118, isleR, wh(2).x + 230);
+  yield* jobs(b, () => { behind(b, sim, sh, flag().x); return wheelRelayJob(b, sim, r1) || wheelRelayJob(b, sim, r2); });
+  while (!(yield* goExit(b))) yield* b.wait(0.5);
+}
+
 /* ───────── 13. 빙글빙글 ───────── */
 scripts.polar = function (sim) {
   const B = sim.bots, n = sim.n, sh = share(sim, 'polar');
   B.forEach(b => b.play(function* (b) {
     yield* start(b);
-    const sky = i => b.T.W.skies[i], wh = i => b.T.W.wheels[i], door = i => b.obj('door', i), flag = () => b.T.W.flags[0];
+    const sky = i => b.T.W.skies[i], wh = i => b.T.W.wheels[i], flag = () => b.T.W.flags[0];
     // A. 북두칠성 관람차: 국자 발판에 타고 6시간(90°) 돌아 오른쪽 언덕으로
     const cx = sky(0).cx, h0 = sky(0).vars.hr.home, PY = 8 * T, bowl = () => b.T.W.stars[0], handle = () => b.T.W.stars[1];
     const GO = [30, 20], top = o => o.feet() < PY + 3 && o.cx() < cx + 436;                                                 // 깃발 바로 뒤가 B방 바다다: 깃발 너머에서는 촘촘히 서서 기다린다
@@ -1275,14 +1287,7 @@ scripts.polar = function (sim) {
         return q.y < s.y - 5 ? { k: 'tobowl', go: stop => b.jump(ctr(q), 5, stop) } : { k: 'wbowl', go: stop => b.walkTo(Math.max(ctr(q), s.x + s.w + 18), 4, 10, stop) };
       } };
     yield* jobs(b, () => ferryJob(b, sim, cA) || gatherJob(b, B, flag(), GO));
-    // B. 별시계 다리 둘: 다리마다 적힌 시각이 다르다. 뒤에 남은 사람(빠져서 깃발로 돌아온 사람)이 있으면 첫 다리부터 다시 놓아 준다
-    // 기다리는 자리. 서로 길을 막을 때는 몸이 겹치지 못하므로, 두 다리 사이 섬(다섯 칸)에서 밀려 빠지지 않게 섬 오른쪽 끝부터 온 순서대로 붙어 선다 (qb·wb: 그때의 첫 자리)
-    const R = (i, wn, wf, qx, wx, qb, wb) => { const d = door(i); return { near: () => wh(wn), far: () => wh(wf), t: d.at, open: () => door(i).open < 0.1, x0: d.x - 4, x1: d.x + d.w + 4,
-      qx: (b, who) => blk() ? qb - rightOf(b, who) * 25 : qx - rk(b) * 8, wx: (b, who) => blk() ? wb - rightOf(b, who) * 25 : wx + rk(b) * 5 }; };
-    const isleR = door(1).x - 14;
-    const r1 = R(0, 2, 3, wh(2).x - 30, wh(3).x + 18, wh(2).x - 30, isleR), r2 = R(1, 3, 4, wh(3).x + 62, wh(4).x + 118, isleR, wh(4).x + 230);
-    yield* jobs(b, () => { behind(b, sim, sh, flag().x); return wheelRelayJob(b, sim, r1) || wheelRelayJob(b, sim, r2); });
-    while (!(yield* goExit(b))) yield* b.wait(0.5);
+    yield* islandBridges(b, sim, sh, 0, 2);
   }));
 };
 
@@ -1321,6 +1326,15 @@ scripts.relay = function (sim) {
     yield* start(b);
     yield* jobs(b, () => pairJob(b, sim, b.T.W.flags[0]));
     yield* sunGate(b, sim, sh);
+  }));
+};
+
+scripts.orbit = scripts.moon = function (sim) {
+  const sh = share(sim, 'calendar');
+  sim.bots.forEach(b => b.play(function* (b) {
+    yield* start(b);
+    yield* jobs(b, () => pairJob(b, sim, b.T.W.flags[0]));
+    yield* islandBridges(b, sim, sh, 2, 3);
   }));
 };
 

@@ -564,9 +564,62 @@ S.relay = (R, M) => {
   return L.done({ id: 'relay', name: '별빛 릴레이', sub: '두 다리를 차례로 놓고 정오에 해 문을 열자', sci: '낮과 밤 · 별의 일주 운동', pack: 'sky' });
 };
 
-YC.order = ['push', 'ice', 'saw', 'spring', 'raft', 'circuit', 'fire', 'balloon', 'freeze', 'light', 'dusk', 'ride', 'polar', 'relay'];
+/* 15·16. 첫 방은 양쪽 둑에서 두 다리를 번갈아 놓고, 둘째 방은 가운데 섬에서도 받아 준다.
+   day는 실제 일수, lun은 삭부터 지난 일수다. 한 눈금은 각각 1년의 1/12, 삭망월의 1/8이다. */
+function calendarStage(meta, rooms) {
+  const L = new LB(67, 17);
+  L.fill(0, GY, 66, 16);
+  L.spawn = { x: X(1), y: X(GY) };
+  L.add({ type: 'flag', x: X(35), y: X(GY), idx: 1 });
+  rooms.forEach(({ v, hr, step, base, count, targets }, i) => {
+    const start = i ? 35 : 0, cx = X(start + (i ? 14.5 : 19.5));
+    const dial = { home: base, lo: base, hi: base + count * step, rate: step * 1.2, back: step * 1.6, snap: step, origin: base };
+    const k = L.add({ type: 'sky', mode: v === 'day' ? 'orbit' : 'moon', cx, gy: X(GY), hr0: hr,
+      vars: { [v]: dial } });
+    const cols = i ? [42, 52] : [11, 23];
+    targets.forEach(({ at, goal }, j) => {
+      const col = cols[j];
+      sea(L, col, col + 4);
+      const on = L.add({ type: 'cond', sky: k, v, val: at, tol: step * 0.49 });
+      L.add({ type: 'door', x: X(col), y: X(GY), w: X(5), h: 14, link: [on], inv: true, rate: 3, style: 'bridge', at, goal, sky: k });
+    });
+    const wheels = i ? [38, 48, 58] : [7, 18, 29];
+    wheels.forEach((col, j) => wheel(L, k, X(col), X(GY), { v, maxN: !i && j === 1 ? 1 : 0 }));
+    L.zones.push({ x0: X(start), x1: X(i ? L.w : 35), cx, sky: k });
+  });
+  L.add({ type: 'exit', x: X(63), y: X(GY) - 60, w: 44, h: 60 });
+  return L.done({ ...meta, pack: 'sky' });
+}
+
+S.orbit = R => {
+  // 자정에 남중한 별자리는 한 달 뒤 약 두 시간 일찍 남중한다. 두 방에서 같은 별자리를 찾는다.
+  const step = SKY.YEAR / 12, base = 80 + SKY.zc(0) * SKY.YEAR / 360 - 3 * step;
+  const pair = R.pick([[2, 5], [3, 6], [4, 7], [5, 8], [6, 9], [7, 10]], [2, 5]);
+  const rooms = [24, 22].map((hr, i) => ({
+    v: 'day', hr, step, base, count: 12,
+    targets: pair.map(m => {
+      const at = base + (m + i) * step;
+      return { at, goal: SKY.ZFIG[SKY.southStar(at, hr)].ko + ' 남중' };
+    })
+  }));
+  return calendarStage({ id: 'orbit', name: '계절을 돌려', sub: '지구를 공전시켜 남쪽 별자리를 맞추자', sci: '지구의 공전 · 계절별 별자리' }, rooms);
+};
+
+S.moon = R => {
+  const step = SKY.MONTH / 8;
+  const rooms = [[R.pick([1, 2], 2), 4], [6, R.pick([1, 4, 7], 7)]].map((pair, i) => ({
+    v: 'lun', hr: 24, step, base: 0, count: 8,
+    targets: pair.map(p => {
+      const at = p * step;
+      return { at, goal: i ? SKY.hourStr(SKY.moonRise(at)) + '에 뜸' : SKY.phaseName(at) };
+    })
+  }));
+  return calendarStage({ id: 'moon', name: '달아 달아', sub: '달의 모양과 뜨는 시각으로 다리를 놓자', sci: '달의 위상 · 달이 뜨는 시각' }, rooms);
+};
+
+YC.order = ['push', 'ice', 'saw', 'spring', 'raft', 'circuit', 'fire', 'balloon', 'freeze', 'light', 'dusk', 'ride', 'polar', 'relay', 'orbit', 'moon'];
 /* 묶음: 방을 만들 때 묶음째 고를 수 있다. 처음에는 첫 묶음만 골라져 있다 */
-YC.packs = [{ id: 'sci', name: '힘과 물질', ids: YC.order.slice(0, 10) }, { id: 'sky', name: '하늘', ids: ['dusk', 'ride', 'polar', 'relay'] }];
+YC.packs = [{ id: 'sci', name: '힘과 물질', ids: YC.order.slice(0, 10) }, { id: 'sky', name: '하늘', ids: YC.order.slice(10) }];
 const cache = {};
 /* df: 0 노말, 1 하드. 같은 (스테이지, 씨앗, 난이도)면 늘 같은 판
    노말도 장치가 여럿 붙은 판(M.hard)이다. 하드(M.x)는 여기에 색 단추(정해진 친구만 누를 수 있다)·불 꺼진 방이 붙고,

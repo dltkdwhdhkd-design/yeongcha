@@ -1,17 +1,18 @@
 /* 영차영차 — sky.js : 하늘 편의 하늘 계산
    교과서 모형으로 돌린다: 해·달·황도 12궁은 모두 동쪽에서 떠서 6시간 뒤 남쪽 꼭대기에 오고 12시간 뒤 서쪽으로 진다.
    해는 6시에 뜨고 18시에 진다. 시각은 태양시(정오에 해가 남쪽 꼭대기).
-   하늘의 상태는 숫자 셋: hr(시각), day(1월 1일부터 센 날짜), lun(음력 날짜). 시각은 24를 넘겨 이어서 센다(27 = 다음 날 새벽 3시).
+   하늘의 상태는 숫자 셋: hr(시각), day(1월 1일부터 센 날짜), lun(삭부터 지난 일수). 시각은 24를 넘겨 이어서 센다(27 = 다음 날 새벽 3시).
    화면과 무관하다. 브라우저(게임)와 Node(시험)가 같은 파일을 쓴다. */
 (function (root) {
 'use strict';
 const RAD = Math.PI / 180;
 const mod = (a, n) => ((a % n) + n) % n;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const YEAR = 365.25, MONTH = 29.53;   // 공전 주기와 삭망월 (일)
 const MDAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 /* 태양의 황경: 춘분(3월 21일 = 80번째 날)에 0°, 하루에 약 1°씩 는다 (지구의 공전) */
-const sunLon = day => mod((day - 80) * 360 / 365.25, 360);
+const sunLon = day => mod((day - 80) * 360 / YEAR, 360);
 /* 시간각: 0° 남쪽 꼭대기(남중), -90° 동쪽 지평선(뜬다), +90° 서쪽 지평선(진다). 1시간에 15°씩 는다 (지구의 자전) */
 const hourAngle = (lon, day, hr) => mod((hr - 12) * 15 - (lon - sunLon(day)) + 180, 360) - 180;
 const sunH = hr => mod((hr - 12) * 15 + 180, 360) - 180;
@@ -32,8 +33,15 @@ const monthOf = id => (ZOD.indexOf(id) + 3) % 12 + 1;          // 태양이 그 
 const dayOf = (m, d) => { let n = d; for (let i = 0; i < m - 1; i++) n += MDAYS[i]; return n; };
 const mdOf = day => { let n = mod(Math.round(day) - 1, 365) + 1, m = 0; while (n > MDAYS[m]) { n -= MDAYS[m]; m++; } return { m: m + 1, d: n }; };
 /* 그 별자리(구역 중심)가 태양보다 off°만큼 동쪽에 있는 날. off 180이면 저녁 6시에 뜨고 자정에 남중한다 (태양의 정반대편) */
-const dayFor = (id, off) => mod(Math.round(80 + mod(lonOf(id) - off, 360) * 365.25 / 360) - 1, 365) + 1;
+const dayFor = (id, off) => mod(Math.round(80 + mod(lonOf(id) - off, 360) * YEAR / 360) - 1, 365) + 1;
 const dayOpp = id => dayFor(id, 180);
+// 그 시각 남중하는 황경이 속한 별자리.
+const southStar = (day, hr) => zodOf(sunLon(day) + (hr - 12) * 15);
+// 삭일 때 달은 태양과 같은 방향이고 태양에 대해 하루 약 12.2°씩 동쪽으로 움직인다.
+const moonAngle = lun => mod(lun / MONTH, 1) * 360;
+const moonRise = lun => mod(6 + moonAngle(lun) / 15, 24);
+const phases = ['삭', '초승달', '상현달', '상현과 보름 사이', '보름달', '보름과 하현 사이', '하현달', '그믐달'];
+const phaseName = lun => phases[Math.round(moonAngle(lun) / 45) % 8];
 function hourStr(hr) {
   const h = mod(Math.round(hr * 6) / 6, 24), H = Math.floor(h + 1e-6), M = Math.round((h - H) * 60);
   const nm = H === 0 ? '자정' : H === 12 ? '낮 12시' : H < 6 ? '새벽 ' + H + '시' : H < 12 ? '아침 ' + H + '시' : H < 18 ? '낮 ' + (H - 12) + '시' : H < 21 ? '저녁 ' + (H - 12) + '시' : '밤 ' + (H - 12) + '시';
@@ -75,6 +83,6 @@ const PFIG = {
 /* 북쪽 하늘 별자리의 별 i가 화면에서 놓이는 (각, 반지름). c: { id, a0: 처음 시각에 기준점(ref)이 있는 각, sc: 1°가 몇 픽셀인지 } */
 function polarStar(k, c, i) { const f = PFIG[c.id], p = f.p[i]; return { ang: c.a0 + (p[0] - f.ref) + 15 * (k.hr - k.hr0), rad: p[1] * c.sc }; }
 
-const SKY = { RAD, mod, clamp, sunLon, hourAngle, sunH, night, isNight, transit, rise, set, ZOD, zc, zodOf, lonOf, monthOf, dayOf, mdOf, dayFor, dayOpp, hourStr, arch, polar, place, polarStar, ZFIG, PFIG };
+const SKY = { YEAR, MONTH, southStar, moonAngle, moonRise, phaseName, RAD, mod, clamp, sunLon, hourAngle, sunH, night, isNight, transit, rise, set, ZOD, zc, zodOf, lonOf, monthOf, dayOf, mdOf, dayFor, dayOpp, hourStr, arch, polar, place, polarStar, ZFIG, PFIG };
 if (typeof module !== 'undefined' && module.exports) module.exports = SKY; else root.YCSky = SKY;
 })(typeof window !== 'undefined' ? window : globalThis);

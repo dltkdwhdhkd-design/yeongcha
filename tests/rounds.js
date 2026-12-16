@@ -45,7 +45,7 @@ const aedes = require(deps + '/aedes')();
     await host.waitForTimeout(650);
     const splits = () => host.evaluate(() => {
       const entries = document.querySelectorAll('#he-table .nm small');
-      return entries.length === 2 && [...entries].every(e => e.scrollWidth <= e.clientWidth + 1 && e.textContent.includes('별빛 릴레이'));
+      return entries.length === 2 && [...entries].every(e => e.scrollWidth <= e.clientWidth + 1 && e.textContent.includes('달아 달아'));
     });
     check('교사 결과에서 마지막 스테이지 기록까지 표시', await splits());
     await host.setViewportSize({ width: 390, height: 844 });

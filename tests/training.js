@@ -23,7 +23,7 @@ const path = require('path');
       await p.waitForSelector('#results-back'); await click('#results-back');
     };
     await p.goto(url); await click('#title-help'); await click('#m-play');
-    assert.equal(await p.locator('.stg').count(), 14);
+    assert.equal(await p.locator('.stg').count(), 16);
     await click('.stg[data-stage="push"]'); await ready();
     await p.keyboard.down('ArrowRight'); await p.waitForTimeout(200);
     await p.keyboard.press('Escape'); await p.keyboard.up('ArrowRight');
